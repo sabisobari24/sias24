@@ -414,7 +414,12 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
   return (
     <div className="space-y-10 pb-12 font-sans">
       {/* HERO SLIDER BANNER */}
-      <div className="relative rounded-3xl overflow-hidden h-[360px] sm:h-[440px] lg:h-[480px] shadow-xl border-b-6 border-amber-400 group">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.99 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+        className="relative rounded-3xl overflow-hidden h-[360px] sm:h-[440px] lg:h-[480px] shadow-xl border-b-6 border-amber-400 group"
+      >
         <div className="absolute inset-0 bg-slate-900">
           <AnimatePresence mode="wait">
             {slides[currentSlide] && (() => {
@@ -426,10 +431,10 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
               return (
                 <motion.div
                   key={currentSlide}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
+                  initial={{ opacity: 0, scale: 1.04 }}
+                  animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.5 }}
+                  transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
                   className="absolute inset-0"
                 >
                   {isVideo ? (
@@ -516,14 +521,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
             />
           ))}
         </div>
-      </div>
+      </motion.div>
 
       {/* TWO COLUMN CONTENT: VISI-MISI & PROFIL KEPSEK */}
       <motion.div
-        initial={{ opacity: 0, y: 14 }}
+        initial={{ opacity: 0, y: 18 }}
         whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.05 }}
-        transition={{ duration: 0.35, ease: 'easeOut' }}
+        viewport={{ once: true, amount: 0.04 }}
+        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         className="grid grid-cols-1 lg:grid-cols-12 gap-8"
       >
         
@@ -620,12 +625,17 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                         {pillars.map((pillar, pIdx) => {
                           const theme = getPillarColorTheme(pillar.color);
                           return (
-                            <div 
-                              key={pillar.id || pIdx} 
-                              className="group rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 p-3.5 backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5"
+                            <motion.div 
+                              key={pillar.id || pIdx}
+                              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                              whileHover={{ y: -4, scale: 1.015 }}
+                              viewport={{ once: true, amount: 0.08 }}
+                              transition={{ duration: 0.38, delay: pIdx * 0.08, ease: [0.16, 1, 0.3, 1] }}
+                              className="group rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 p-3.5 backdrop-blur-sm transition-colors duration-200"
                             >
                               <div className="flex items-center gap-2 mb-1.5">
-                                <div className={`w-7 h-7 rounded-lg ${theme.bg} ${theme.text} flex items-center justify-center shrink-0 border ${theme.border}`}>
+                                <div className={`w-7 h-7 rounded-lg ${theme.bg} ${theme.text} flex items-center justify-center shrink-0 border ${theme.border} transition-transform duration-300 group-hover:scale-110`}>
                                   {renderPillarIcon(pillar.icon)}
                                 </div>
                                 <h4 className={`text-xs font-bold text-white ${theme.hoverText} transition-colors`}>
@@ -635,7 +645,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                               <p className="text-[11px] text-slate-300 leading-relaxed">
                                 {pillar.desc}
                               </p>
-                            </div>
+                            </motion.div>
                           );
                         })}
                       </div>
@@ -677,17 +687,22 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 "Memanfaatkan teknologi informasi secara bijak dalam menghadapi pembelajaran abad 21.",
                 "Mewujudkan lingkungan sekolah yang sehat, ramah anak, religius, inklusif, dan menggembirakan."
               ]).map((misi, idx) => (
-                <div 
+                <motion.div 
                   key={idx}
-                  className="bg-white border border-slate-100 hover:border-blue-500/30 hover:bg-slate-50/50 rounded-2xl p-4 flex items-start gap-4 transition-all duration-200 hover:translate-x-1"
+                  initial={{ opacity: 0, x: -18, y: 8 }}
+                  whileInView={{ opacity: 1, x: 0, y: 0 }}
+                  whileHover={{ x: 6, scale: 1.008 }}
+                  viewport={{ once: true, amount: 0.06 }}
+                  transition={{ duration: 0.38, delay: Math.min(idx * 0.055, 0.44), ease: [0.16, 1, 0.3, 1] }}
+                  className="group bg-white border border-slate-100 hover:border-blue-500/35 hover:bg-slate-50/60 hover:shadow-sm rounded-2xl p-4 flex items-start gap-4 transition-colors duration-200"
                 >
-                  <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-sm shadow-amber-200">
+                  <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-sm shadow-amber-200 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3">
                     {String(idx + 1).padStart(2, '0')}
                   </div>
                   <p className="text-sm font-semibold text-slate-700 leading-relaxed pt-1">
                     {misi}
                   </p>
-                </div>
+                </motion.div>
               ))}
             </div>
           </div>
@@ -823,11 +838,16 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                   tab: 'sarpras',
                   image: 'https://lh3.googleusercontent.com/d/1N43x0W6v8L9yPS5XIHdxu35aaoKmcBg1'
                 }
-              ].map((waka) => (
-                <button
+              ].map((waka, wIdx) => (
+                <motion.button
                   key={waka.name}
+                  initial={{ opacity: 0, x: 16 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  whileHover={{ x: 6 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.36, delay: wIdx * 0.08, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => onNavigateToTab(waka.tab)}
-                  className="w-full flex items-center justify-between p-3.5 sm:p-4 bg-slate-50 hover:bg-blue-50/50 border border-slate-200/60 rounded-2xl transition-all cursor-pointer hover:translate-x-1.5 hover:border-blue-500/30 text-left group shadow-xs"
+                  className="w-full flex items-center justify-between p-3.5 sm:p-4 bg-slate-50 hover:bg-blue-50/50 border border-slate-200/60 rounded-2xl transition-colors cursor-pointer hover:border-blue-500/30 text-left group shadow-xs"
                 >
                   <div className="flex items-center gap-3.5 sm:gap-4">
                     <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-blue-800 overflow-hidden shrink-0 bg-slate-200 shadow-sm">
@@ -848,7 +868,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                     </div>
                   </div>
                   <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-800 group-hover:translate-x-1 transition-all shrink-0" />
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -930,7 +950,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
         
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* Status Akreditasi Card */}
-          <div className="p-5 rounded-2xl border bg-amber-50/70 text-amber-950 border-amber-200 flex items-center justify-between transition-all hover:-translate-y-1 hover:shadow-md">
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.97 }}
+            whileInView={{ opacity: 1, y: 0, scale: 1 }}
+            whileHover={{ y: -4 }}
+            viewport={{ once: true, amount: 0.08 }}
+            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            className="p-5 rounded-2xl border bg-amber-50/70 text-amber-950 border-amber-200 flex items-center justify-between transition-shadow hover:shadow-md"
+          >
             <div className="space-y-1">
               <span className="text-xs font-bold uppercase tracking-wider text-amber-800">Status Akreditasi</span>
               <h3 className="text-lg md:text-xl font-black text-amber-950 leading-tight">
@@ -941,7 +968,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
             <div className="w-12 h-12 bg-white/90 border border-amber-300 rounded-xl flex items-center justify-center shrink-0 text-amber-600 shadow-xs">
               <ShieldCheck className="w-6 h-6" />
             </div>
-          </div>
+          </motion.div>
 
           {[
             {
@@ -971,9 +998,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
           ].map((stat, idx) => {
             const IconComponent = stat.icon;
             return (
-              <div 
+              <motion.div 
                 key={idx}
-                className={`p-5 rounded-2xl border flex items-center justify-between transition-all hover:-translate-y-1 hover:shadow-md ${stat.bg}`}
+                initial={{ opacity: 0, y: 14, scale: 0.97 }}
+                whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                whileHover={{ y: -4 }}
+                viewport={{ once: true, amount: 0.08 }}
+                transition={{ duration: 0.36, delay: (idx + 1) * 0.07, ease: [0.16, 1, 0.3, 1] }}
+                className={`p-5 rounded-2xl border flex items-center justify-between transition-shadow hover:shadow-md ${stat.bg}`}
               >
                 <div className="space-y-1">
                   <span className="text-xs font-bold uppercase tracking-wider opacity-80">{stat.label}</span>
@@ -983,7 +1015,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 <div className="w-12 h-12 bg-white/60 border border-current/10 rounded-xl flex items-center justify-center shrink-0">
                   <IconComponent className="w-6 h-6" />
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </div>
@@ -1193,7 +1225,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
               </span>
             </div>
             <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/60">
-              <div className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-full transition-all duration-1000" style={{ width: '94%' }}></div>
+              <motion.div
+                initial={{ scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
+                className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-full"
+                style={{ width: '94%', transformOrigin: 'left' }}
+              />
             </div>
             <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
               <span className="text-indigo-700 font-black">Terserap: 94%</span>
@@ -1213,7 +1252,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
               </span>
             </div>
             <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/60">
-              <div className="h-full bg-gradient-to-r from-cyan-500 to-cyan-600 rounded-full transition-all duration-1000" style={{ width: '96%' }}></div>
+              <motion.div
+                initial={{ scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ duration: 0.9, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+                className="h-full bg-gradient-to-r from-cyan-500 to-cyan-600 rounded-full"
+                style={{ width: '96%', transformOrigin: 'left' }}
+              />
             </div>
             <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
               <span className="text-cyan-700 font-black">Terserap: 96%</span>

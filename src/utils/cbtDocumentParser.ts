@@ -266,6 +266,8 @@ async function extractDocxTextClient(arrayBuffer: ArrayBuffer): Promise<string> 
 
         let hasRedColor = false;
         let hasHighlight = false;
+        let boldCharCount = 0;
+        let totalCharCount = 0;
         const runMatches = working.match(/<w:r\b[\s\S]*?<\/w:r>/g) || [];
         for (const rXml of runMatches) {
           const colorMatch = rXml.match(/<w:color\b[^>]*w:val="([^"]+)"/i);
@@ -275,6 +277,15 @@ async function extractDocxTextClient(arrayBuffer: ArrayBuffer): Promise<string> 
           const highlightMatch = rXml.match(/<w:highlight\b[^>]*w:val="([^"]+)"/i);
           if (highlightMatch && highlightMatch[1].toLowerCase() !== 'none') {
             hasHighlight = true;
+          }
+          const rText = decodeXmlEntities(rXml.replace(/<[^>]+>/g, '')).trim();
+          if (rText) {
+            totalCharCount += rText.length;
+            const hasBoldOn = /<w:b(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rXml);
+            const hasBoldOff = /<w:b\b[^>]*w:val="(?:false|0)"/i.test(rXml);
+            if (hasBoldOn && !hasBoldOff) {
+              boldCharCount += rText.length;
+            }
           }
         }
 
@@ -293,10 +304,13 @@ async function extractDocxTextClient(arrayBuffer: ArrayBuffer): Promise<string> 
           /^(\d+[.)]|[A-Ea-e][.)])\s/.test(rawLine);
         const textLine = autoPrefix && !alreadyHasPrefix ? `${autoPrefix}${rawLine}` : rawLine;
 
+        const isMostlyBold = totalCharCount >= 2 && boldCharCount / totalCharCount >= 0.75;
         if (hasRedColor) {
           lines.push(`${textLine} [KUNCI_MERAH]`);
         } else if (hasHighlight) {
           lines.push(`${textLine} [KUNCI_TERTANDAI]`);
+        } else if (isMostlyBold) {
+          lines.push(`${textLine} [KUNCI_TEBAL]`);
         } else {
           lines.push(textLine);
         }
@@ -391,6 +405,101 @@ function htmlToStructuredExamText(html: string): string {
   return lines.join('\n').trim();
 }
 
+interface PdfPositionedItem {
+  x: number;
+  y: number;
+  width: number;
+  cx: number;
+  str: string;
+}
+
+function mergeStackedPdfFractions(rawItems: PdfPositionedItem[]): PdfPositionedItem[] {
+  const consumed = new Set<number>();
+  const synthesized: PdfPositionedItem[] = [];
+  const isMathFragment = (s: string) =>
+    s.length <= 12 &&
+    !/^(?:\d+[.)]|[A-Ea-e][.)])$/.test(s) &&
+    !/[?!:;]$/.test(s) &&
+    !/^[a-z]{3,}$/i.test(s);
+
+  // Baselines containing question/option prefixes (e.g. "1.", "a.", "b.") are normal text rows, never fraction numerators/denominators
+  const baselineRowYs = rawItems
+    .filter((it) => /^(?:\d{1,3}[.)]|[A-Ea-e][.)])(?:\s|$)/.test(it.str))
+    .map((it) => it.y);
+  const isOnBaselineRow = (y: number) => baselineRowYs.some((by) => Math.abs(by - y) <= 2.5);
+
+  for (let i = 0; i < rawItems.length; i++) {
+    if (consumed.has(i)) continue;
+    const numItem = rawItems[i];
+    if (!isMathFragment(numItem.str) || isOnBaselineRow(numItem.y)) continue;
+
+    let bestDenIdx = -1;
+    let bestScore = Infinity;
+
+    for (let j = 0; j < rawItems.length; j++) {
+      if (j === i || consumed.has(j)) continue;
+      const denItem = rawItems[j];
+      if (!isMathFragment(denItem.str) || isOnBaselineRow(denItem.y)) continue;
+
+      const yDiff = numItem.y - denItem.y;
+      if (yDiff < 7 || yDiff > 16) continue;
+
+      const cxDiff = Math.abs(numItem.cx - denItem.cx);
+      const xDiff = Math.abs(numItem.x - denItem.x);
+      if (cxDiff > 8 && xDiff > 8) continue;
+
+      const midY = (numItem.y + denItem.y) / 2;
+      const hasMidAnchor = rawItems.some(
+        (other, k) =>
+          k !== i &&
+          k !== j &&
+          !consumed.has(k) &&
+          other.y <= numItem.y - 2.5 &&
+          other.y >= denItem.y + 2.5 &&
+          Math.abs(other.y - midY) <= 4.0
+      );
+      if (!hasMidAnchor) continue;
+
+      const score = Math.min(cxDiff, xDiff);
+      if (score < bestScore) {
+        bestScore = score;
+        bestDenIdx = j;
+      }
+    }
+
+    if (bestDenIdx !== -1) {
+      const denItem = rawItems[bestDenIdx];
+      const midY = (numItem.y + denItem.y) / 2;
+      const anchor = rawItems.find(
+        (other, k) =>
+          k !== i &&
+          k !== bestDenIdx &&
+          !consumed.has(k) &&
+          other.y <= numItem.y - 2.5 &&
+          other.y >= denItem.y + 2.5 &&
+          Math.abs(other.y - midY) <= 4.0
+      );
+      consumed.add(i);
+      consumed.add(bestDenIdx);
+      const fmtNum = /\s/.test(numItem.str) ? `(${numItem.str})` : numItem.str;
+      const fmtDen = /\s/.test(denItem.str) ? `(${denItem.str})` : denItem.str;
+      const text = `${fmtNum}/${fmtDen}`;
+      const minX = Math.min(numItem.x, denItem.x);
+      const maxWidth = Math.max(numItem.width, denItem.width, 10);
+      synthesized.push({
+        x: minX,
+        y: anchor ? anchor.y : midY,
+        width: maxWidth,
+        cx: minX + maxWidth / 2,
+        str: text,
+      });
+    }
+  }
+
+  const remaining = rawItems.filter((_, idx) => !consumed.has(idx));
+  return [...remaining, ...synthesized];
+}
+
 async function extractPdfTextClient(arrayBuffer: ArrayBuffer): Promise<string> {
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
   const pdf = await loadingTask.promise;
@@ -400,39 +509,53 @@ async function extractPdfTextClient(arrayBuffer: ArrayBuffer): Promise<string> {
     const page = await pdf.getPage(pageNum);
     const textContent = await page.getTextContent();
 
-    type LineBucket = { y: number; items: Array<{ x: number; str: string }> };
-    const buckets: LineBucket[] = [];
-
+    const pageItems: PdfPositionedItem[] = [];
     for (const rawItem of textContent.items as any[]) {
       if (!rawItem || typeof rawItem.str !== 'string') continue;
-      const str = rawItem.str;
-      if (!str.trim()) continue;
+      const str = rawItem.str.trim();
+      if (!str) continue;
       const transform = rawItem.transform || [1, 0, 0, 1, 0, 0];
       const x = Number(transform[4]) || 0;
       const y = Number(transform[5]) || 0;
+      const width = Number(rawItem.width) || str.length * 4;
+      pageItems.push({ x, y, width, cx: x + width / 2, str });
+    }
 
-      let bucket = buckets.find((b) => Math.abs(b.y - y) <= 3.5);
+    const mergedItems = mergeStackedPdfFractions(pageItems);
+
+    type LineBucket = { y: number; items: Array<{ x: number; width: number; str: string }> };
+    const buckets: LineBucket[] = [];
+
+    for (const item of mergedItems) {
+      let bucket = buckets.find((b) => Math.abs(b.y - item.y) <= 3.5);
       if (!bucket) {
-        bucket = { y, items: [] };
+        bucket = { y: item.y, items: [] };
         buckets.push(bucket);
       }
-      bucket.items.push({ x, str });
+      bucket.items.push({ x: item.x, width: item.width, str: item.str });
     }
 
     buckets.sort((a, b) => b.y - a.y);
     for (const bucket of buckets) {
       bucket.items.sort((a, b) => a.x - b.x);
       let line = '';
+      let prevEndX = 0;
       for (const item of bucket.items) {
         if (!line) {
           line = item.str;
-        } else if (line.endsWith(' ') || item.str.startsWith(' ')) {
-          line += item.str;
         } else {
-          line += ' ' + item.str;
+          const gap = item.x - prevEndX;
+          if (gap >= 14) {
+            line += '   ' + item.str;
+          } else if (line.endsWith(' ') || item.str.startsWith(' ')) {
+            line += item.str;
+          } else {
+            line += ' ' + item.str;
+          }
         }
+        prevEndX = Math.max(prevEndX, item.x + item.width);
       }
-      const cleaned = line.replace(/\s+/g, ' ').trim();
+      const cleaned = line.trim();
       if (cleaned) allLines.push(cleaned);
     }
   }
@@ -485,10 +608,11 @@ function parseAnswerKeyBlock(lines: string[]): Record<number, string> {
 export function parseStructuredExamText(rawText: string, defaultWeight = 10): CbtQuestion[] {
   const normalizedLines: string[] = [];
   for (const raw of rawText.split(/\r?\n/)) {
-    const trimmed = raw.replace(/\s+/g, ' ').trim();
-    if (!trimmed) continue;
-    for (const sub of splitInlineMultipleOptions(trimmed)) {
-      if (sub) normalizedLines.push(sub);
+    const trimmedRaw = raw.trim();
+    if (!trimmedRaw) continue;
+    for (const sub of splitInlineMultipleOptions(trimmedRaw)) {
+      const cleanedSub = sub.replace(/\s+/g, ' ').trim();
+      if (cleanedSub) normalizedLines.push(cleanedSub);
     }
   }
 
@@ -511,7 +635,7 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
   interface DraftQuestion {
     num: number;
     textLines: string[];
-    options: Array<{ letter: string; text: string; isMarked: boolean }>;
+    options: Array<{ letter: string; text: string; isMarked: boolean; isBold: boolean }>;
     inlineKeyLetter?: string;
     inlineKeyText?: string;
     inEssaySection?: boolean;
@@ -521,15 +645,38 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
   let current: DraftQuestion | null = null;
   let lastOptionIdx = -1;
   let inEssaySection = false;
+  let inInstructionBlock = false;
 
-  const isOptionLine = (line: string) =>
-    /^(?:\(([A-Ea-e])\)|([A-Ea-e])[.)])\s+(.+)$/.exec(line);
+  const isOptionLine = (line: string): { letter: string; body: string } | null => {
+    const withSpace = /^(?:\(([A-Ea-e])\)|([A-Ea-e])[.)])\s+(.+)$/.exec(line);
+    if (withSpace) {
+      return {
+        letter: (withSpace[1] || withSpace[2]).toUpperCase(),
+        body: withSpace[3],
+      };
+    }
+    const compactNum = /^([A-Ea-e])[.)]([\d\-−+√(].*)$/.exec(line);
+    if (compactNum) {
+      return {
+        letter: compactNum[1].toUpperCase(),
+        body: compactNum[2],
+      };
+    }
+    const standaloneOpt = /^(?:\(([A-Ea-e])\)|([A-Ea-e])[.)])\s*$/.exec(line);
+    if (standaloneOpt) {
+      return {
+        letter: (standaloneOpt[1] || standaloneOpt[2]).toUpperCase(),
+        body: '',
+      };
+    }
+    return null;
+  };
 
   const isInlineKeyLine = (line: string) =>
     /^(?:kunci(?:\s+jawaban)?|jawaban(?:\s+benar)?)\s*[:=-]\s*(.+)$/i.exec(line);
 
   const isQuestionHeader = (line: string) => {
-    const m = /^(?:(?:soal|no\.?)\s*)?(\d{1,3})\s*[.)]\s+(.+)$/i.exec(line);
+    const m = /^(?:(?:soal|no\.?)\s*)?(\d{1,3})\s*[.)](?:\s+(.*)|\s*)$/i.exec(line);
     if (!m) return null;
     const num = parseInt(m[1], 10);
     // Avoid mistaking years like "2025." or giant numbers as question numbers
@@ -537,15 +684,38 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
     // If we already have options on the current question OR no current question yet OR sequential/near-sequential number
     const prevNum = current?.num ?? 0;
     if (!current || current.options.length >= 2 || (num >= prevNum && num <= prevNum + 5) || num === 1) {
-      return { num, body: m[2].trim() };
+      return { num, body: (m[2] || '').trim() };
     }
     return null;
   };
 
   for (const line of contentLines) {
+    const hasNoMcqYet = !drafts.some((d) => d.options.length >= 2) && (!current || current.options.length < 2);
+
+    if (/^petunjuk(?:\s+umum|\s+pengerjaan|\s+soal)?\s*[:.]?$/i.test(line) && hasNoMcqYet) {
+      inInstructionBlock = true;
+      continue;
+    }
+
+    if (
+      /^(?:pilihlah\s+(?:salah\s+satu\s+)?jawaban|berilah\s+tanda\s+silang|soal\s+pilihan\s+ganda|kerjakan\s+soal)/i.test(
+        line
+      ) &&
+      hasNoMcqYet
+    ) {
+      // Discard any numbered items captured during the Petunjuk block before the actual exam starts
+      if (inInstructionBlock || drafts.length <= 10) {
+        drafts.length = 0;
+        current = null;
+        lastOptionIdx = -1;
+      }
+      inInstructionBlock = false;
+      continue;
+    }
+
     // Skip common school exam cover headers
     if (
-      /^(?:smp\s+negeri|penilaian\s+akhir|asesmen\s+sumatif|ujian\s+sekolah|mata\s+pelajaran|kelas\s*[:/]|tahun\s+pelajaran|waktu\s*:|pilihlah\s+salah\s+satu|berilah\s+tanda)/i.test(
+      /^(?:lembar\s+soal|smp\s+negeri|penilaian\s+(?:akhir|sumatif)|asesmen\s+sumatif|ujian\s+sekolah|satuan\s+pendidikan|mata\s+pelajaran|kelas\s*[:/]|tahun\s+pelajaran|waktu\s*:|hari\s+dan\s+tanggal)/i.test(
         line
       ) &&
       !current
@@ -555,15 +725,23 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
 
     if (/^(?:[ABII]+\.\s*)?(?:soal\s+)?(?:uraian|essay|isian\s+singkat)/i.test(line)) {
       inEssaySection = true;
+      inInstructionBlock = false;
       continue;
     }
 
     const qHeader = isQuestionHeader(line);
     if (qHeader) {
+      // If numbering resets back to 1 while inside Petunjuk block (and no MCQ started yet), drop Petunjuk items
+      if (inInstructionBlock && qHeader.num === 1 && hasNoMcqYet) {
+        drafts.length = 0;
+        current = null;
+        inInstructionBlock = false;
+      }
       if (current) drafts.push(current);
+      const initBody = qHeader.body.replace(/\[KUNCI_(?:MERAH|TERTANDAI|TEBAL)\]/gi, '').trim();
       current = {
         num: qHeader.num,
-        textLines: [qHeader.body.replace(/\[KUNCI_(?:MERAH|TERTANDAI)\]/gi, '').trim()],
+        textLines: initBody ? [initBody] : [],
         options: [],
         inEssaySection,
       };
@@ -575,7 +753,7 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
 
     const keyMatch = isInlineKeyLine(line);
     if (keyMatch) {
-      const val = keyMatch[1].replace(/\[KUNCI_(?:MERAH|TERTANDAI)\]/gi, '').trim();
+      const val = keyMatch[1].replace(/\[KUNCI_(?:MERAH|TERTANDAI|TEBAL)\]/gi, '').trim();
       const letterOnly = val.match(/^([A-Ea-e])(?:[.)\s]|$)/);
       if (letterOnly) {
         current.inlineKeyLetter = letterOnly[1].toUpperCase();
@@ -587,22 +765,27 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
 
     const optMatch = isOptionLine(line);
     if (optMatch) {
-      const letter = (optMatch[1] || optMatch[2]).toUpperCase();
-      const rawBody = optMatch[3].trim();
+      inInstructionBlock = false;
+      const letter = optMatch.letter;
+      const rawBody = optMatch.body.trim();
       const isMarked = /\[KUNCI_(?:MERAH|TERTANDAI)\]/i.test(rawBody);
-      const cleanBody = rawBody.replace(/\[KUNCI_(?:MERAH|TERTANDAI)\]/gi, '').trim();
-      current.options.push({ letter, text: cleanBody, isMarked });
+      const isBold = /\[KUNCI_TEBAL\]/i.test(rawBody);
+      const cleanBody = rawBody.replace(/\[KUNCI_(?:MERAH|TERTANDAI|TEBAL)\]/gi, '').trim();
+      current.options.push({ letter, text: cleanBody, isMarked, isBold });
       lastOptionIdx = current.options.length - 1;
       continue;
     }
 
     // Continuation line for either last option or question body
-    const cleanCont = line.replace(/\[KUNCI_(?:MERAH|TERTANDAI)\]/gi, '').trim();
+    const cleanCont = line.replace(/\[KUNCI_(?:MERAH|TERTANDAI|TEBAL)\]/gi, '').trim();
     if (!cleanCont) continue;
     if (lastOptionIdx >= 0 && current.options[lastOptionIdx]) {
       current.options[lastOptionIdx].text = `${current.options[lastOptionIdx].text} ${cleanCont}`.trim();
       if (/\[KUNCI_(?:MERAH|TERTANDAI)\]/i.test(line)) {
         current.options[lastOptionIdx].isMarked = true;
+      }
+      if (/\[KUNCI_TEBAL\]/i.test(line)) {
+        current.options[lastOptionIdx].isBold = true;
       }
     } else {
       current.textLines.push(cleanCont);
@@ -620,16 +803,24 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
       if (!text) return null;
 
       if (d.options.length >= 2) {
-        const normalizedOpts = d.options
-          .slice(0, 5)
-          .map((opt, oIdx) => `${String.fromCharCode(65 + oIdx)}. ${opt.text}`);
+        const slicedOpts = d.options.slice(0, 5);
+        const normalizedOpts = slicedOpts.map(
+          (opt, oIdx) => `${String.fromCharCode(65 + oIdx)}. ${opt.text || '(Lihat gambar/rumus pada dokumen)'}`
+        );
 
-        const markedIndices = d.options
-          .slice(0, 5)
+        const markedIndices = slicedOpts
           .map((opt, oIdx) => (opt.isMarked ? oIdx : -1))
           .filter((v) => v >= 0);
 
-        let type: CbtQuestion['type'] = markedIndices.length > 1 ? 'pilihan_ganda_kompleks' : 'pilihan_ganda';
+        const boldIndices = slicedOpts
+          .map((opt, oIdx) => (opt.isBold ? oIdx : -1))
+          .filter((v) => v >= 0);
+        const hasSelectiveBold = boldIndices.length > 0 && boldIndices.length < slicedOpts.length;
+
+        let type: CbtQuestion['type'] =
+          markedIndices.length > 1 || (!markedIndices.length && hasSelectiveBold && boldIndices.length > 1)
+            ? 'pilihan_ganda_kompleks'
+            : 'pilihan_ganda';
         let correctAnswers: string[] = [];
 
         if (markedIndices.length > 0) {
@@ -643,6 +834,8 @@ export function parseStructuredExamText(rawText: string, defaultWeight = 10): Cb
           const foundIdx = d.options.findIndex((o) => o.letter === targetLetter);
           const pick = foundIdx >= 0 ? normalizedOpts[foundIdx] : normalizedOpts[0];
           if (pick) correctAnswers = [pick];
+        } else if (hasSelectiveBold) {
+          correctAnswers = boldIndices.map((oIdx) => normalizedOpts[oIdx]).filter(Boolean);
         } else if (normalizedOpts[0]) {
           correctAnswers = [normalizedOpts[0]];
         }

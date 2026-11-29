@@ -27,6 +27,8 @@ import { QuestionBank, CbtQuestion, Teacher, SchoolClass } from '../types';
 import { syncCollection, saveDocument, deleteDocument } from '../lib/firebase';
 import ConfirmModal from './ConfirmModal';
 import { getSchoolClassName } from '../utils/classUtils';
+import { parseCbtQuestionsFromFile } from '../utils/cbtDocumentParser';
+import NumericInput from './common/NumericInput';
 
 interface BankSoalManagerProps {
   teacher: Teacher;
@@ -139,29 +141,46 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
             ? 'text/plain'
             : '');
 
-    const base64DataUrl = await readFileAsBase64(file);
-    const response = await fetch('/api/cbt/generate-questions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType: inferredMime,
-        fileBase64: base64DataUrl,
-        subject: subjectName,
-        bankTitle: titleName,
-        defaultWeight: weightVal,
-      }),
-    });
+    let serverErrorMsg = '';
+    try {
+      const base64DataUrl = await readFileAsBase64(file);
+      const response = await fetch('/api/cbt/generate-questions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: inferredMime,
+          fileBase64: base64DataUrl,
+          subject: subjectName,
+          bankTitle: titleName,
+          defaultWeight: weightVal,
+        }),
+      });
 
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(data?.error || `Gagal meng-generate soal dari dokumen (HTTP ${response.status}).`);
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/json')) {
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && Array.isArray(data?.questions) && data.questions.length > 0) {
+          return data.questions as CbtQuestion[];
+        }
+        if (data?.error) {
+          serverErrorMsg = String(data.error);
+        }
+      }
+    } catch {
+      // Backend API unavailable (e.g. static deployment); fall through to local parser
     }
-    const questions = Array.isArray(data?.questions) ? (data.questions as CbtQuestion[]) : [];
-    if (questions.length === 0) {
-      throw new Error('Tidak ada butir soal yang berhasil dikenali dari dokumen.');
+
+    try {
+      const localQuestions = await parseCbtQuestionsFromFile(file, weightVal);
+      if (localQuestions.length > 0) {
+        return localQuestions;
+      }
+    } catch (localErr: any) {
+      throw new Error(localErr?.message || serverErrorMsg || 'Gagal membaca dan meng-generate soal dari dokumen.');
     }
-    return questions;
+
+    throw new Error(serverErrorMsg || 'Tidak ada butir soal yang berhasil dikenali dari dokumen.');
   };
 
   // Handle saving new / edited Bank (Title, Subject, Class link + optional Doc/PDF auto-generate)
@@ -804,89 +823,94 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
 
       {/* MODAL 1: CREATE / EDIT QUESTION BANK METADATA */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-8">
-            <div className="bg-teal-700 p-5 text-white flex items-center justify-between">
-              <h3 className="font-bold text-sm">{formId ? 'Edit Bank Soal' : 'Buat Bank Soal Baru'}</h3>
-              <button onClick={() => setIsFormOpen(false)} className="text-white/80 hover:text-white cursor-pointer">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] my-auto">
+            <div className="bg-teal-700 px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Database className="w-5 h-5 shrink-0" />
+                <h3 className="font-bold text-base">{formId ? 'Edit Bank Soal' : 'Buat Bank Soal Baru'}</h3>
+              </div>
+              <button type="button" onClick={() => setIsFormOpen(false)} className="text-white/80 hover:text-white cursor-pointer p-1">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveBank} className="p-5 space-y-4">
-              {errorMsg && (
-                <div className="p-2.5 bg-rose-50 border text-rose-700 text-xs rounded-xl flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            <form onSubmit={handleSaveBank} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {errorMsg && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
-              {successMsg && (
-                <div className="p-2.5 bg-emerald-50 border text-emerald-700 text-xs rounded-xl flex items-center gap-1.5">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{successMsg}</span>
-                </div>
-              )}
+                {successMsg && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
 
-              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Mata Pelajaran</label>
+                    <select
+                      value={formSubject}
+                      onChange={(e) => setFormSubject(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-bold text-slate-800"
+                    >
+                      <option value="Pendidikan Agama dan Budi Pekerti">Pendidikan Agama dan Budi Pekerti</option>
+                      <option value="Pendidikan Pancasila">Pendidikan Pancasila</option>
+                      <option value="Bahasa Indonesia">Bahasa Indonesia</option>
+                      <option value="Matematika">Matematika</option>
+                      <option value="Ilmu Pengetahuan Alam (IPA)">Ilmu Pengetahuan Alam (IPA)</option>
+                      <option value="Ilmu Pengetahuan Sosial (IPS)">Ilmu Pengetahuan Sosial (IPS)</option>
+                      <option value="Bahasa Inggris">Bahasa Inggris</option>
+                      <option value="Informatika">Informatika</option>
+                      <option value="Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)">Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)</option>
+                      <option value="Seni dan Prakarya">Seni dan Prakarya</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Target Kelas</label>
+                    <select
+                      value={formClassId}
+                      onChange={(e) => setFormClassId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-medium text-slate-800"
+                    >
+                      <option value="all">Semua Kelas</option>
+                      {classes.map(cl => (
+                        <option key={cl.id} value={cl.id}>{cl.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Mata Pelajaran</label>
-                  <select
-                    value={formSubject}
-                    onChange={(e) => setFormSubject(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-bold"
-                  >
-                    <option value="Pendidikan Agama dan Budi Pekerti">Pendidikan Agama dan Budi Pekerti</option>
-                    <option value="Pendidikan Pancasila">Pendidikan Pancasila</option>
-                    <option value="Bahasa Indonesia">Bahasa Indonesia</option>
-                    <option value="Matematika">Matematika</option>
-                    <option value="Ilmu Pengetahuan Alam (IPA)">Ilmu Pengetahuan Alam (IPA)</option>
-                    <option value="Ilmu Pengetahuan Sosial (IPS)">Ilmu Pengetahuan Sosial (IPS)</option>
-                    <option value="Bahasa Inggris">Bahasa Inggris</option>
-                    <option value="Informatika">Informatika</option>
-                    <option value="Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)">Pendidikan Jasmani, Olahraga, dan Kesehatan (PJOK)</option>
-                    <option value="Seni dan Prakarya">Seni dan Prakarya</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Judul Bank Soal / Judul Bab</label>
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Judul Bank Soal / Judul Bab</label>
                   <input
                     type="text"
                     required
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none text-slate-800"
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none text-slate-800"
                     placeholder="Contoh: UH Trigonometri & Bangun Datar Kelas 7"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Target Kelas</label>
-                  <select
-                    value={formClassId}
-                    onChange={(e) => setFormClassId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white"
-                  >
-                    <option value="all">Semua Kelas</option>
-                    {classes.map(cl => (
-                      <option key={cl.id} value={cl.id}>{cl.name}</option>
-                    ))}
-                  </select>
-                </div>
-
                 {!formId && (
-                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5 space-y-2">
-                    <label className="block text-[10px] font-extrabold text-indigo-800 uppercase tracking-wider flex items-center gap-1.5">
-                      <Wand2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 sm:p-5 space-y-2.5">
+                    <label className="block text-xs font-extrabold text-indigo-800 uppercase tracking-wider flex items-center gap-1.5">
+                      <Wand2 className="w-4 h-4 text-indigo-600" />
                       <span>Upload Dokumen / PDF Soal (Opsional - Auto Generate)</span>
                     </label>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                    <p className="text-xs text-slate-600 leading-relaxed">
                       Upload file soal (.pdf, .docx, atau .txt) untuk otomatis mengubah isi dokumen menjadi butir-butir soal CBT.
                     </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors">
-                        <FileUp className="w-3.5 h-3.5" />
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <label className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 rounded-xl text-xs font-bold cursor-pointer transition-colors">
+                        <FileUp className="w-4 h-4" />
                         <span>{bankUploadFile ? 'Ganti Dokumen' : 'Pilih PDF / DOCX / TXT'}</span>
                         <input
                           type="file"
@@ -900,16 +924,16 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
                         />
                       </label>
                       {bankUploadFile && (
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-slate-200 max-w-full">
-                          <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                          <span className="truncate max-w-[170px]">{bankUploadFile.name}</span>
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-white px-3 py-1.5 rounded-xl border border-slate-200 max-w-full">
+                          <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                          <span className="truncate max-w-[300px]">{bankUploadFile.name}</span>
                           <button
                             type="button"
                             onClick={() => setBankUploadFile(null)}
                             className="text-rose-500 hover:text-rose-700 cursor-pointer"
                             title="Hapus file"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-4 h-4" />
                           </button>
                         </div>
                       )}
@@ -918,23 +942,23 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t">
+              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   disabled={isGeneratingFromBankForm}
                   onClick={() => setIsFormOpen(false)}
-                  className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 rounded-xl cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isGeneratingFromBankForm}
-                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-70 text-white font-bold text-xs rounded-xl shadow cursor-pointer transition-colors inline-flex items-center gap-1.5"
+                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-70 text-white font-bold text-xs rounded-xl shadow cursor-pointer transition-colors inline-flex items-center gap-1.5"
                 >
                   {isGeneratingFromBankForm ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Meng-generate Soal...</span>
                     </>
                   ) : (
@@ -949,273 +973,292 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
 
       {/* MODAL 2: ADD / EDIT BUTIR SOAL */}
       {isQuestionFormOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-8">
-            <div className="bg-teal-700 p-5 text-white flex items-center justify-between">
-              <h3 className="font-bold text-sm">
-                {editingQuestion ? 'Edit Butir Pertanyaan' : 'Tambah Butir Pertanyaan Baru'}
-              </h3>
-              <button onClick={() => setIsQuestionFormOpen(false)} className="text-white/80 hover:text-white cursor-pointer">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-2 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[94vh] my-auto">
+            <div className="bg-teal-700 px-5 sm:px-7 py-4 text-white flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-bold text-base truncate">
+                  {editingQuestion ? 'Edit Butir Pertanyaan' : 'Tambah Butir Pertanyaan Baru'}
+                </h3>
+                {selectedBank && (
+                  <p className="text-xs text-teal-100 truncate mt-0.5">
+                    {selectedBank.title} &bull; {selectedBank.subject}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuestionFormOpen(false)}
+                className="text-white/80 hover:text-white cursor-pointer p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveQuestion} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-              
-              {errorMsg && (
-                <div className="p-2.5 bg-rose-50 border text-rose-700 text-xs rounded-xl flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            <form onSubmit={handleSaveQuestion} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-7 space-y-5 overflow-y-auto flex-1">
+                {errorMsg && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
-              {successMsg && (
-                <div className="p-2.5 bg-emerald-50 border text-emerald-700 text-xs rounded-xl flex items-center gap-1.5">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{successMsg}</span>
-                </div>
-              )}
+                {successMsg && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
 
-              {/* Row 1: Type Selection & Bobot Nilai */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tipe Soal Kurikulum Merdeka</label>
-                  <select
-                    value={questionType}
-                    onChange={(e) => {
-                      const newType = e.target.value as any;
-                      setQuestionType(newType);
-                      setCorrectAnswers([]);
-                    }}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-semibold text-slate-800"
-                  >
-                    <option value="pilihan_ganda">Pilihan Ganda Biasa (Satu Jawaban Benar)</option>
-                    <option value="pilihan_ganda_kompleks">Pilihan Ganda Kompleks (Beberapa Jawaban Benar)</option>
-                    <option value="campuran">Isian Singkat / Campuran Menjodohkan</option>
-                    <option value="essay">Uraian / Essay</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-teal-800 uppercase tracking-wider mb-1">Bobot Nilai Soal</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    required
-                    value={questionWeight}
-                    onChange={(e) => setQuestionWeight(parseInt(e.target.value) || 1)}
-                    className="w-full px-3 py-2 text-xs border border-teal-300 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-teal-50/50 font-bold text-teal-900"
-                    placeholder="10"
-                  />
-                </div>
-              </div>
-
-              {/* Mathematical helper templates */}
-              <div className="pb-2">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Klik Simbol Matematika / Rumus untuk Menyisipkan Ke Teks
-                </label>
-                <div className="flex flex-wrap gap-1 bg-slate-50 p-2 border border-slate-100 rounded-xl overflow-y-auto max-h-12 shadow-inner">
-                  {MATH_SYMBOLS.map((sym, idx) => (
-                    <button
-                      type="button"
-                      key={idx}
-                      onClick={() => insertMathSymbol(sym)}
-                      className="px-1.5 py-0.5 bg-white border rounded text-[10px] font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                {/* Row 1: Type Selection & Bobot Nilai */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Tipe Soal Kurikulum Merdeka</label>
+                    <select
+                      value={questionType}
+                      onChange={(e) => {
+                        const newType = e.target.value as any;
+                        setQuestionType(newType);
+                        setCorrectAnswers([]);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-semibold text-slate-800"
                     >
-                      {sym}
-                    </button>
-                  ))}
+                      <option value="pilihan_ganda">Pilihan Ganda Biasa (Satu Jawaban Benar)</option>
+                      <option value="pilihan_ganda_kompleks">Pilihan Ganda Kompleks (Beberapa Jawaban Benar)</option>
+                      <option value="campuran">Isian Singkat / Campuran Menjodohkan</option>
+                      <option value="essay">Uraian / Essay</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-teal-800 uppercase tracking-wider mb-1.5">Bobot Nilai Soal (Poin)</label>
+                    <NumericInput
+                      min={1}
+                      max={100}
+                      defaultValue={10}
+                      required
+                      value={questionWeight}
+                      onChange={(val) => setQuestionWeight(val)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-teal-300 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none bg-white font-bold text-teal-900"
+                      placeholder="10"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* Row 2: Question Text */}
-              <TextFormattingToolbar
-                label="Teks Pertanyaan Soal CBT"
-                value={questionText}
-                onChange={(val) => setQuestionText(val)}
-                rows={4}
-                placeholder="Ketik pertanyaan soal Anda di sini (dukungan format Tebal, Miring, Garis Bawah, Rata Kanan-Kiri, Warna Teks, dll)..."
-                helpText="Gunakan toolbar formatting di atas untuk menebalkan kata kunci, menambahkan garis bawah, atau meratakan paragraf soal."
-              />
-
-              {/* Row 3: Image element upload & Formula */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                {/* Mathematical helper templates */}
                 <div>
-                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1 text-teal-700">
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>Upload Elemen Pendukung (Foto/Grafik)</span>
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                    Simbol Matematika / Rumus (Klik untuk Menyisipkan ke Pertanyaan)
                   </label>
-                  <div className="flex items-center gap-2">
-                    <label className="flex items-center gap-1 px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-[10px] font-semibold transition-all cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload File</span>
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        className="hidden" 
-                        onChange={handleUploadPhoto}
-                      />
-                    </label>
-
-                    {questionMediaUrl && (
+                  <div className="flex flex-wrap gap-1.5 bg-slate-50 p-3 border border-slate-200 rounded-2xl overflow-y-auto max-h-28 shadow-inner">
+                    {MATH_SYMBOLS.map((sym, idx) => (
                       <button
                         type="button"
-                        onClick={() => setQuestionMediaUrl('')}
-                        className="px-2 py-1 bg-rose-50 text-rose-700 rounded text-[9px] font-bold hover:bg-rose-100"
+                        key={idx}
+                        onClick={() => insertMathSymbol(sym)}
+                        className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-700 hover:border-teal-300 cursor-pointer transition-colors"
                       >
-                        Hapus Foto
+                        {sym}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Row 2: Question Text */}
+                <TextFormattingToolbar
+                  label="Teks Pertanyaan Soal CBT"
+                  value={questionText}
+                  onChange={(val) => setQuestionText(val)}
+                  rows={5}
+                  placeholder="Ketik pertanyaan soal Anda di sini (dukungan format Tebal, Miring, Garis Bawah, Rata Kanan-Kiri, Warna Teks, dll)..."
+                  helpText="Gunakan toolbar formatting di atas untuk menebalkan kata kunci, menambahkan garis bawah, atau meratakan paragraf soal."
+                />
+
+                {/* Row 3: Image element upload & Formula */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200">
+                  <div>
+                    <label className="block text-xs font-extrabold text-teal-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <ImageIcon className="w-4 h-4" />
+                      <span>Upload Elemen Pendukung (Foto/Grafik)</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold transition-all cursor-pointer">
+                        <Upload className="w-4 h-4" />
+                        <span>Upload Gambar Soal</span>
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          className="hidden" 
+                          onChange={handleUploadPhoto}
+                        />
+                      </label>
+
+                      {questionMediaUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setQuestionMediaUrl('')}
+                          className="px-3 py-1.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                        >
+                          Hapus Foto
+                        </button>
+                      )}
+                    </div>
+                    {questionMediaUrl && (
+                      <div className="mt-3 max-w-[180px] rounded-xl overflow-hidden border bg-white p-1">
+                        <img src={questionMediaUrl} alt="Preview" className="max-h-24 object-contain mx-auto" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-extrabold text-indigo-800 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Type className="w-4 h-4" />
+                      <span>Rumus / Formula Matematika Terpisah</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={questionFormula}
+                      onChange={(e) => setQuestionFormula(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 bg-white rounded-xl focus:ring-2 focus:ring-teal-500 outline-none font-mono"
+                      placeholder="Contoh: (a + b)² = a² + 2ab + b²"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1.5">
+                      *Opsional: isi jika ingin menampilkan ekspresi matematis di box formula khusus.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Row 4: Options for PG / PG Kompleks */}
+                {['pilihan_ganda', 'pilihan_ganda_kompleks'].includes(questionType) && (
+                  <div className="space-y-3 border-t border-slate-200 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-bold text-teal-800 uppercase tracking-wider">
+                        Pilihan Jawaban &amp; Tentukan Kunci Jawaban
+                      </label>
+                      <span className="text-[11px] text-slate-500">
+                        Klik tombol <strong className="text-emerald-700">centang hijau</strong> di sebelah kiri opsi untuk menandai kunci jawaban benar
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {questionOptions.map((opt, oIdx) => {
+                        const isCorrect = correctAnswers.includes(opt);
+                        return (
+                          <div key={oIdx} className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-colors ${isCorrect ? 'bg-emerald-50/40 border-emerald-300' : 'bg-white border-slate-200'}`}>
+                            
+                            {/* Checkbox / Radio toggle as correct answer */}
+                            <button
+                              type="button"
+                              onClick={() => toggleCorrectAnswer(opt)}
+                              title="Tandai sebagai kunci jawaban benar"
+                              className={`px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1 shrink-0 text-[11px] font-bold ${
+                                isCorrect 
+                                  ? 'bg-emerald-600 border-emerald-600 text-white' 
+                                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Check className="w-4 h-4" />
+                              <span className="hidden sm:inline">{isCorrect ? 'Kunci' : 'Pilih'}</span>
+                            </button>
+
+                            <span className="text-sm font-black text-slate-500 w-5 text-center shrink-0">
+                              {String.fromCharCode(65 + oIdx)}
+                            </span>
+
+                            <input
+                              type="text"
+                              required
+                              value={opt}
+                              onChange={(e) => {
+                                const newOpts = [...questionOptions];
+                                newOpts[oIdx] = e.target.value;
+                                setQuestionOptions(newOpts);
+                                
+                                // Keep correct answers array synced
+                                if (isCorrect) {
+                                  const newCorrects = correctAnswers.map(c => c === opt ? e.target.value : c);
+                                  setCorrectAnswers(newCorrects);
+                                }
+                              }}
+                              className="flex-1 px-3 py-1.5 text-sm border-0 border-b border-dashed border-slate-300 bg-transparent focus:border-teal-500 outline-none text-slate-800"
+                              placeholder={`Ketik opsi jawaban ${String.fromCharCode(65 + oIdx)}...`}
+                            />
+
+                            {questionOptions.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuestionOptions(questionOptions.filter((_, idx) => idx !== oIdx));
+                                  if (isCorrect) {
+                                    setCorrectAnswers(correctAnswers.filter(c => c !== opt));
+                                  }
+                                }}
+                                className="text-slate-400 hover:text-rose-600 p-1.5 cursor-pointer"
+                                title="Hapus opsi ini"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {questionOptions.length < 5 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextChar = String.fromCharCode(65 + questionOptions.length);
+                          setQuestionOptions([...questionOptions, `${nextChar}. `]);
+                        }}
+                        className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Tambah Pilihan Opsi</span>
                       </button>
                     )}
                   </div>
-                  {questionMediaUrl && (
-                    <div className="mt-2 max-w-[120px] rounded-lg overflow-hidden border">
-                      <img src={questionMediaUrl} alt="Preview" className="max-h-16 object-contain" />
-                    </div>
-                  )}
-                </div>
+                )}
 
-                <div>
-                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1 text-indigo-700">
-                    <Type className="w-3.5 h-3.5" />
-                    <span>Rumus / Formula Matematika Terpisah</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={questionFormula}
-                    onChange={(e) => setQuestionFormula(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none font-mono"
-                    placeholder="Contoh: (a + b)² = a² + 2ab + b²"
-                  />
-                  <p className="text-[8px] text-slate-400 mt-1">
-                    *Gunakan kolom rumus untuk memisahkan ekspresi matematis agar disajikan di box formula khusus.
-                  </p>
-                </div>
+                {/* Row 5: Essay / Mixed correct reference answer input */}
+                {!['pilihan_ganda', 'pilihan_ganda_kompleks'].includes(questionType) && (
+                  <div className="space-y-2 border-t border-slate-200 pt-4">
+                    <label className="block text-xs font-bold text-amber-800 uppercase tracking-wider">
+                      {questionType === 'campuran' ? 'Kunci Jawaban Singkat' : 'Guideline Penilaian Essay (Kunci Jawaban Referensi)'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={correctAnswers[0] || ''}
+                      onChange={(e) => setCorrectAnswers([e.target.value])}
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none leading-relaxed"
+                      placeholder={
+                        questionType === 'campuran' 
+                          ? 'Contoh: 140' 
+                          : 'Ketik petunjuk penilaian atau jawaban uraian referensi untuk memudahkan koreksi...'
+                      }
+                    />
+                  </div>
+                )}
               </div>
 
-              {/* Row 4: Options for PG / PG Kompleks */}
-              {['pilihan_ganda', 'pilihan_ganda_kompleks'].includes(questionType) && (
-                <div className="space-y-2 border-t pt-3">
-                  <label className="block text-[10px] font-bold text-teal-800 uppercase tracking-wider">
-                    Pilihan Jawaban & Tentukan Kunci Jawaban
-                  </label>
-
-                  <div className="space-y-2">
-                    {questionOptions.map((opt, oIdx) => {
-                      const isCorrect = correctAnswers.includes(opt);
-                      return (
-                        <div key={oIdx} className="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-150">
-                          
-                          {/* Checkbox / Radio toggle as correct answer */}
-                          <button
-                            type="button"
-                            onClick={() => toggleCorrectAnswer(opt)}
-                            className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
-                              isCorrect 
-                                ? 'bg-emerald-600 border-emerald-600 text-white' 
-                                : 'bg-slate-50 text-slate-300 hover:bg-slate-100'
-                            }`}
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-
-                          <span className="text-xs font-black text-slate-400">
-                            {String.fromCharCode(65 + oIdx)}:
-                          </span>
-
-                          <input
-                            type="text"
-                            required
-                            value={opt}
-                            onChange={(e) => {
-                              const newOpts = [...questionOptions];
-                              newOpts[oIdx] = e.target.value;
-                              setQuestionOptions(newOpts);
-                              
-                              // Keep correct answers array synced
-                              if (isCorrect) {
-                                const newCorrects = correctAnswers.map(c => c === opt ? e.target.value : c);
-                                setCorrectAnswers(newCorrects);
-                              }
-                            }}
-                            className="flex-1 px-2.5 py-1 text-xs border-0 border-b border-dashed border-slate-200 focus:border-teal-500 outline-none"
-                            placeholder={`Ketik opsi jawaban ${String.fromCharCode(65 + oIdx)}...`}
-                          />
-
-                          {questionOptions.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuestionOptions(questionOptions.filter((_, idx) => idx !== oIdx));
-                                if (isCorrect) {
-                                  setCorrectAnswers(correctAnswers.filter(c => c !== opt));
-                                }
-                              }}
-                              className="text-slate-400 hover:text-rose-600 p-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {questionOptions.length < 5 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextChar = String.fromCharCode(65 + questionOptions.length);
-                        setQuestionOptions([...questionOptions, `${nextChar}. `]);
-                      }}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-[10px] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Pilihan Opsi</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Row 5: Essay / Mixed correct reference answer input */}
-              {!['pilihan_ganda', 'pilihan_ganda_kompleks'].includes(questionType) && (
-                <div className="space-y-2 border-t pt-3">
-                  <label className="block text-[10px] font-bold text-amber-800 uppercase tracking-wider">
-                    {questionType === 'campuran' ? 'Kunci Jawaban Singkat' : 'Guideline Penilaian Essay (Kunci Jawaban Referensi)'}
-                  </label>
-                  <textarea
-                    rows={2}
-                    required
-                    value={correctAnswers[0] || ''}
-                    onChange={(e) => setCorrectAnswers([e.target.value])}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none leading-relaxed"
-                    placeholder={
-                      questionType === 'campuran' 
-                        ? 'Contoh: 140' 
-                        : 'Ketik petunjuk penilaian atau jawaban uraian referensi untuk memudahkan koreksi...'
-                    }
-                  />
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-4 border-t">
+              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsQuestionFormOpen(false)}
-                  className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 rounded-xl cursor-pointer"
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl shadow cursor-pointer transition-all"
+                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl shadow cursor-pointer transition-all"
                 >
                   Simpan Soal Pertanyaan
                 </button>
               </div>
-
             </form>
           </div>
         </div>
@@ -1223,14 +1266,14 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
 
       {/* MODAL 3: IMPORT & AUTO-GENERATE BUTIR SOAL DARI PDF / DOKUMEN */}
       {isDocImportOpen && selectedBank && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-6 flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-2 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-auto flex flex-col max-h-[94vh]">
             <div className="bg-indigo-700 p-4 sm:p-5 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Wand2 className="w-5 h-5 shrink-0" />
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm truncate">Import &amp; Generate Soal CBT dari Dokumen</h3>
-                  <p className="text-[11px] text-indigo-100 truncate">
+                  <h3 className="font-bold text-base truncate">Import &amp; Generate Soal CBT dari Dokumen</h3>
+                  <p className="text-xs text-indigo-100 truncate">
                     {selectedBank.title} &bull; {selectedBank.subject}
                   </p>
                 </div>
@@ -1238,13 +1281,13 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
               <button
                 type="button"
                 onClick={() => setIsDocImportOpen(false)}
-                className="text-white/80 hover:text-white cursor-pointer p-1"
+                className="text-white/80 hover:text-white cursor-pointer p-1.5 rounded-lg hover:bg-white/10"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
+            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
               {importError && (
                 <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1252,13 +1295,13 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
                 </div>
               )}
 
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
                   <div className="sm:col-span-2 space-y-1.5">
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider">
                       Pilih File Dokumen Soal (.pdf, .docx, .txt)
                     </label>
-                    <label className="flex items-center justify-center gap-2 w-full min-h-[42px] px-4 py-2 bg-white hover:bg-indigo-50 border-2 border-dashed border-indigo-300 rounded-xl text-xs font-bold text-indigo-700 cursor-pointer transition-colors">
+                    <label className="flex items-center justify-center gap-2 w-full min-h-[46px] px-4 py-2.5 bg-white hover:bg-indigo-50 border-2 border-dashed border-indigo-300 rounded-xl text-sm font-bold text-indigo-700 cursor-pointer transition-colors">
                       <FileUp className="w-4 h-4 shrink-0" />
                       <span className="truncate">
                         {importFile ? importFile.name : 'Klik untuk Pilih File PDF / Word (.docx) / TXT'}
@@ -1277,29 +1320,29 @@ export default function BankSoalManager({ teacher, classes = [] }: BankSoalManag
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider">
                       Bobot Default Poin
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={1}
                       max={100}
+                      defaultValue={10}
                       value={importWeight}
-                      onChange={(e) => setImportWeight(Math.max(1, parseInt(e.target.value, 10) || 10))}
-                      className="w-full min-h-[42px] px-3 py-2 text-xs font-bold border border-slate-300 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
+                      onChange={(val) => setImportWeight(val)}
+                      className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-bold border border-slate-300 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-                  <p className="text-[11px] text-slate-500">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <p className="text-xs text-slate-500">
                     Sistem otomatis membaca seluruh butir soal (PG, PG Kompleks, Isian, Essay), opsi jawaban A–E, rumus, dan kunci jawaban.
                   </p>
                   <button
                     type="button"
                     disabled={!importFile || isGeneratingQuestions}
                     onClick={handleGenerateQuestionsFromDoc}
-                    className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
                   >
                     {isGeneratingQuestions ? (
                       <>

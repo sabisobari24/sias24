@@ -79,7 +79,10 @@ export default function WebSarpras() {
     <div className="space-y-10 pb-12 font-sans text-left">
       
       {/* BANNER HEADER */}
-      <div 
+      <motion.div 
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
         className="bg-cover bg-center rounded-3xl p-10 text-white relative overflow-hidden border-b-6 border-amber-400"
         style={{ 
           backgroundImage: `linear-gradient(135deg, rgba(13, 92, 58, 0.9) 0%, rgba(4, 47, 26, 0.8) 100%), url('${getHighResMediaUrl(webContent.headerBgImage || 'https://lh3.googleusercontent.com/d/18Ky3AJ-jAzh49hAhH6_R_K24aSUp4OTz', 1920)}')` 
@@ -90,10 +93,16 @@ export default function WebSarpras() {
           <h1 className="text-2xl md:text-3xl lg:text-4xl font-black tracking-tight">{webContent.headerTitle || 'Bidang Sarana & Prasarana'}</h1>
           <p className="text-xs md:text-sm text-slate-200">{webContent.headerSubtitle || 'Mewujudkan Infrastruktur Sekolah yang Modern, Nyaman, Bersih, Sehat, dan Berwawasan Lingkungan.'}</p>
         </div>
-      </div>
+      </motion.div>
 
       {/* TWO COLUMN: WAKA SARPRAS PROFILE & STAFF / PROGRAM */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.05 }}
+        transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+      >
         
         {/* SIDEBAR: HEAD OF SARPRAS */}
         <aside className="lg:col-span-4 space-y-6">
@@ -174,9 +183,14 @@ export default function WebSarpras() {
             </h2>
             
             <div className="flex flex-col gap-3">
-              {staff.map((s) => (
-                <button
+              {staff.map((s, sIdx) => (
+                <motion.button
                   key={s.name}
+                  initial={{ opacity: 0, x: -12 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  whileHover={{ x: 5 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.32, delay: sIdx * 0.06, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => setActiveStaff({
                     ...s,
                     born: s.born || '-',
@@ -184,7 +198,7 @@ export default function WebSarpras() {
                     hobby: s.hobby || '-',
                     motto: s.motto || 'Dedikasi tinggi.'
                   })}
-                  className="w-full flex items-center gap-3.5 p-3 bg-white border border-slate-200/80 rounded-2xl hover:border-emerald-700 transition-all text-left shadow-xs hover:translate-x-1 cursor-pointer group/staff relative"
+                  className="w-full flex items-center gap-3.5 p-3 bg-white border border-slate-200/80 rounded-2xl hover:border-emerald-700 transition-colors text-left shadow-xs cursor-pointer group/staff relative"
                 >
                   <div className="w-11 h-11 rounded-lg border-2 border-emerald-700 overflow-hidden shrink-0 bg-slate-200">
                     <img 
@@ -229,7 +243,7 @@ export default function WebSarpras() {
                     {/* Tooltip Arrow */}
                     <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-slate-950" />
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -246,14 +260,19 @@ export default function WebSarpras() {
 
             <div className="grid grid-cols-1 gap-4">
               {webContent.programs.map((prog, idx) => (
-                <button
+                <motion.button
                   key={idx}
                   type="button"
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  whileHover={{ y: -3, scale: 1.01 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.36, delay: idx * 0.07, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => {
                     setSelectedProgram(prog);
                     setCurrentProgramSlide(0);
                   }}
-                  className="w-full text-left bg-white border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start gap-4 sm:gap-5 hover:border-emerald-500/40 transition-all hover:bg-emerald-50/10 hover:shadow-lg hover:scale-[1.01] duration-300 cursor-pointer group"
+                  className="w-full text-left bg-white border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start gap-4 sm:gap-5 hover:border-emerald-500/40 transition-shadow hover:bg-emerald-50/10 hover:shadow-lg duration-200 cursor-pointer group"
                 >
                   <div className="w-12 h-12 rounded-xl bg-emerald-50 group-hover:bg-emerald-800 text-emerald-800 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
                     <WebIcon name={prog.icon || '🏆'} className="w-6 h-6 text-current" />
@@ -262,7 +281,7 @@ export default function WebSarpras() {
                     <h4 className="font-extrabold text-slate-800 group-hover:text-emerald-900 transition-colors text-sm sm:text-base">{prog.title}</h4>
                     <p className="text-xs text-slate-500 leading-relaxed font-medium">{prog.desc}</p>
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -325,24 +344,35 @@ export default function WebSarpras() {
 
         </section>
 
-      </div>
+      </motion.div>
 
-      {/* TEN EXTRA CURRICULAR GRID */}
-      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
+      {/* TEN FACILITIES GRID */}
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.05 }}
+        transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+        className="bg-white border border-slate-200/80 rounded-3xl p-6 md:p-8 shadow-xs space-y-6"
+      >
         <h2 className="text-lg font-black text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-3">
           <Building className="w-5.5 h-5.5 text-emerald-800" />
           <span>Kondisi &amp; Profil 10 Sarana Utama Sekolah</span>
         </h2>
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          {facilities.map((fac) => (
-            <button
+          {facilities.map((fac, fIdx) => (
+            <motion.button
               key={fac.id}
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              whileHover={{ y: -5, scale: 1.02 }}
+              viewport={{ once: true, amount: 0.06 }}
+              transition={{ duration: 0.34, delay: Math.min(fIdx * 0.04, 0.36), ease: [0.16, 1, 0.3, 1] }}
               onClick={() => {
                 setActiveFacility(fac);
                 setCurrentPopupSlide(0);
               }}
-              className="bg-slate-50 hover:bg-white border border-slate-200/60 hover:border-emerald-700 p-5 rounded-2xl text-center flex flex-col items-center justify-center gap-3 transition-all cursor-pointer hover:-translate-y-1.5 hover:shadow-md group min-h-[140px]"
+              className="bg-slate-50 hover:bg-white border border-slate-200/60 hover:border-emerald-700 p-5 rounded-2xl text-center flex flex-col items-center justify-center gap-3 transition-colors cursor-pointer hover:shadow-md group min-h-[140px]"
             >
               <div className="w-11 h-11 rounded-full bg-white group-hover:bg-emerald-900 border border-slate-100 group-hover:border-emerald-950 shadow-inner flex items-center justify-center text-emerald-800 group-hover:text-white transition-all scale-[1.03]">
                 <WebIcon name={fac.icon} className="w-5 h-5" />
@@ -350,10 +380,10 @@ export default function WebSarpras() {
               <span className="text-xs font-black text-slate-800 group-hover:text-emerald-900 transition-colors leading-snug">
                 {fac.name}
               </span>
-            </button>
+            </motion.button>
           ))}
         </div>
-      </div>
+      </motion.div>
 
       {/* POPUP MODALS (PORTAL TO BODY AGAR TIDAK TERTUTUP HEADER / TAMPILAN LAIN) */}
       {typeof document !== 'undefined' && createPortal(

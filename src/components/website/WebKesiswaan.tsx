@@ -242,9 +242,14 @@ export default function WebKesiswaan() {
             </h2>
             
             <div className="flex flex-col gap-3">
-              {staff.map((s) => (
-                <button
+              {staff.map((s, sIdx) => (
+                <motion.button
                   key={s.name}
+                  initial={{ opacity: 0, x: -12 }}
+                  whileInView={{ opacity: 1, x: 0 }}
+                  whileHover={{ x: 5 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.32, delay: sIdx * 0.06, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => setActiveStaff({
                     ...s,
                     born: s.born || '-',
@@ -252,7 +257,7 @@ export default function WebKesiswaan() {
                     hobby: s.hobby || '-',
                     motto: s.motto || 'Dedikasi tinggi.'
                   })}
-                  className="w-full flex items-center gap-3.5 p-3 bg-white border border-slate-200/80 rounded-2xl hover:border-blue-700 transition-all text-left shadow-xs hover:translate-x-1 cursor-pointer group/staff relative"
+                  className="w-full flex items-center gap-3.5 p-3 bg-white border border-slate-200/80 rounded-2xl hover:border-blue-700 transition-colors text-left shadow-xs cursor-pointer group/staff relative"
                 >
                   <div className="w-11 h-11 rounded-lg border-2 border-blue-700 overflow-hidden shrink-0 bg-slate-200">
                     <img 
@@ -297,7 +302,7 @@ export default function WebKesiswaan() {
                     {/* Tooltip Arrow */}
                     <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-slate-950" />
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -314,14 +319,19 @@ export default function WebKesiswaan() {
 
             <div className="grid grid-cols-1 gap-4">
               {webContent.programs.map((prog, idx) => (
-                <button
+                <motion.button
                   key={idx}
                   type="button"
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  whileHover={{ y: -3, scale: 1.01 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.36, delay: idx * 0.07, ease: [0.16, 1, 0.3, 1] }}
                   onClick={() => {
                     setSelectedProgram(prog);
                     setCurrentProgramSlide(0);
                   }}
-                  className="w-full text-left bg-white border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start gap-4 sm:gap-5 hover:border-blue-500/40 transition-all hover:bg-blue-50/10 hover:shadow-lg hover:scale-[1.01] duration-300 cursor-pointer group"
+                  className="w-full text-left bg-white border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start gap-4 sm:gap-5 hover:border-blue-500/40 transition-shadow hover:bg-blue-50/10 hover:shadow-lg duration-200 cursor-pointer group"
                 >
                   <div className="w-12 h-12 rounded-xl bg-blue-50 group-hover:bg-blue-700 text-blue-700 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
                     <WebIcon name={prog.icon || '🏆'} className="w-6 h-6 text-current" />
@@ -330,7 +340,7 @@ export default function WebKesiswaan() {
                     <h4 className="font-extrabold text-slate-800 group-hover:text-blue-900 transition-colors text-sm sm:text-base">{prog.title}</h4>
                     <p className="text-xs text-slate-500 leading-relaxed font-medium">{prog.desc}</p>
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
@@ -409,14 +419,19 @@ export default function WebKesiswaan() {
         </h2>
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          {extracurriculars.map((ekskul) => (
-            <button
+          {extracurriculars.map((ekskul, eIdx) => (
+            <motion.button
               key={ekskul.id}
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              whileHover={{ y: -5, scale: 1.02 }}
+              viewport={{ once: true, amount: 0.06 }}
+              transition={{ duration: 0.34, delay: Math.min(eIdx * 0.04, 0.36), ease: [0.16, 1, 0.3, 1] }}
               onClick={() => {
                 setActiveEkskulId(ekskul.id);
                 setCurrentPopupSlide(0);
               }}
-              className="bg-slate-50 hover:bg-white border border-slate-200/60 hover:border-blue-700 p-5 rounded-2xl text-center flex flex-col items-center justify-center gap-3 transition-all cursor-pointer hover:-translate-y-1.5 hover:shadow-md group min-h-[140px]"
+              className="bg-slate-50 hover:bg-white border border-slate-200/60 hover:border-blue-700 p-5 rounded-2xl text-center flex flex-col items-center justify-center gap-3 transition-colors cursor-pointer hover:shadow-md group min-h-[140px]"
             >
               <div className="w-11 h-11 rounded-full bg-white group-hover:bg-blue-900 border border-slate-100 group-hover:border-blue-950 shadow-inner flex items-center justify-center text-blue-700 group-hover:text-white transition-all scale-[1.03]">
                 <WebIcon name={ekskul.icon} className="w-5 h-5" />
@@ -424,7 +439,7 @@ export default function WebKesiswaan() {
               <span className="text-xs font-black text-slate-800 group-hover:text-blue-900 transition-colors leading-snug">
                 {ekskul.name}
               </span>
-            </button>
+            </motion.button>
           ))}
         </div>
       </motion.div>

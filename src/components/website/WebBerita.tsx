@@ -228,11 +228,16 @@ export default function WebBerita() {
               <h3 className="text-sm sm:text-base font-extrabold text-slate-800 tracking-wide">Berita &amp; Artikel Lainnya</h3>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-                {remainingArticles.map((art) => (
-                  <div 
+                {remainingArticles.map((art, aIdx) => (
+                  <motion.div 
                     key={art.id}
+                    initial={{ opacity: 0, y: 14 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    whileHover={{ y: -4 }}
+                    viewport={{ once: true, amount: 0.06 }}
+                    transition={{ duration: 0.34, delay: Math.min(aIdx * 0.06, 0.3), ease: [0.16, 1, 0.3, 1] }}
                     onClick={() => setActiveArticle(art)}
-                    className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs hover:shadow-md hover:border-blue-500 transition-all cursor-pointer group flex flex-col justify-between hover:-translate-y-0.5"
+                    className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs hover:shadow-md hover:border-blue-500 transition-colors cursor-pointer group flex flex-col justify-between"
                   >
                     <div>
                       <div className="h-40 sm:h-44 relative overflow-hidden bg-slate-100">
@@ -279,7 +284,7 @@ export default function WebBerita() {
                         <span>&rarr;</span>
                       </span>
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             </div>
@@ -299,8 +304,15 @@ export default function WebBerita() {
 
             {activities.length > 0 ? (
               <div className="relative border-l-2 border-dashed border-slate-200 pl-5 ml-2 space-y-5">
-                {activities.map((act) => (
-                  <div key={act.id} className="relative">
+                {activities.map((act, actIdx) => (
+                  <motion.div
+                    key={act.id}
+                    initial={{ opacity: 0, x: 10 }}
+                    whileInView={{ opacity: 1, x: 0 }}
+                    viewport={{ once: true, amount: 0.08 }}
+                    transition={{ duration: 0.32, delay: Math.min(actIdx * 0.06, 0.3), ease: [0.16, 1, 0.3, 1] }}
+                    className="relative"
+                  >
                     <div className="absolute -left-[26px] top-1.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white ring-4 ring-emerald-50 shadow-sm" />
                     <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">{act.day}</span>
                     <h4 className="text-xs font-black text-slate-800 mt-0.5 leading-snug">{act.title}</h4>
@@ -310,7 +322,7 @@ export default function WebBerita() {
                     <span className="inline-block bg-blue-50 text-blue-700 font-extrabold text-[9px] px-2 py-0.5 rounded-md mt-1.5">
                       {act.time}
                     </span>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             ) : (
@@ -327,8 +339,16 @@ export default function WebBerita() {
 
             {agendas.length > 0 ? (
               <div className="space-y-4">
-                {agendas.map((age) => (
-                  <div key={age.id} className="flex items-center gap-4 pb-3 border-b border-dashed border-slate-100">
+                {agendas.map((age, agIdx) => (
+                  <motion.div
+                    key={age.id}
+                    initial={{ opacity: 0, y: 10 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    whileHover={{ x: 4 }}
+                    viewport={{ once: true, amount: 0.08 }}
+                    transition={{ duration: 0.32, delay: Math.min(agIdx * 0.06, 0.3), ease: [0.16, 1, 0.3, 1] }}
+                    className="flex items-center gap-4 pb-3 border-b border-dashed border-slate-100"
+                  >
                     <div className="w-12 h-12 rounded-xl bg-amber-50 text-slate-900 flex flex-col items-center justify-center shrink-0 border border-amber-100 shadow-xs">
                       <span className="text-base font-black leading-none">{age.day}</span>
                       <span className="text-[8px] font-black uppercase tracking-wider text-slate-500">{age.month}</span>
@@ -340,7 +360,7 @@ export default function WebBerita() {
                         <span className="truncate">{age.location}</span>
                       </p>
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             ) : (

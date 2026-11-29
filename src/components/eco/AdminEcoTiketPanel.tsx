@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import NumericInput from '../common/NumericInput';
 import { 
   Leaf, 
   Award, 
@@ -1397,12 +1398,12 @@ export const AdminEcoTiketPanel: React.FC<AdminEcoTiketPanelProps> = ({
                 Rasio Konversi Poin ke Poin Pelanggaran (Tebus Sanksi)
               </label>
               <div className="flex items-center gap-3">
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
+                <NumericInput
+                  min={1}
+                  max={100}
+                  defaultValue={1}
                   value={configForm.ecoPointsPerViolationPoint}
-                  onChange={e => setConfigForm(prev => ({ ...prev, ecoPointsPerViolationPoint: Number(e.target.value) || 1 }))}
+                  onChange={val => setConfigForm(prev => ({ ...prev, ecoPointsPerViolationPoint: val }))}
                   className="w-28 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <span className="text-xs text-slate-600 font-medium">
@@ -1420,13 +1421,13 @@ export const AdminEcoTiketPanel: React.FC<AdminEcoTiketPanelProps> = ({
                 Minimal Poin Syarat Gelar Duta Kebersihan
               </label>
               <div className="flex items-center gap-3">
-                <input
-                  type="number"
-                  min="10"
-                  max="1000"
-                  step="10"
+                <NumericInput
+                  min={10}
+                  max={1000}
+                  step={10}
+                  defaultValue={50}
                   value={configForm.ambassadorMinPoints}
-                  onChange={e => setConfigForm(prev => ({ ...prev, ambassadorMinPoints: Number(e.target.value) || 50 }))}
+                  onChange={val => setConfigForm(prev => ({ ...prev, ambassadorMinPoints: val }))}
                   className="w-28 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <span className="text-xs text-slate-600 font-medium">Poin minimal terverifikasi</span>
@@ -1761,12 +1762,12 @@ export const AdminEcoTiketPanel: React.FC<AdminEcoTiketPanelProps> = ({
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Poin per Satuan</label>
-                  <input
-                    type="number"
-                    min="1"
+                  <NumericInput
+                    min={1}
+                    defaultValue={1}
                     required
                     value={categoryForm.pointsPerUnit}
-                    onChange={e => setCategoryForm(prev => ({ ...prev, pointsPerUnit: Number(e.target.value) || 1 }))}
+                    onChange={val => setCategoryForm(prev => ({ ...prev, pointsPerUnit: val }))}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
@@ -1836,23 +1837,23 @@ export const AdminEcoTiketPanel: React.FC<AdminEcoTiketPanelProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Poin Dibutuhkan</label>
-                  <input
-                    type="number"
-                    min="5"
+                  <NumericInput
+                    min={5}
+                    defaultValue={10}
                     required
                     value={rewardForm.pointsRequired}
-                    onChange={e => setRewardForm(prev => ({ ...prev, pointsRequired: Number(e.target.value) || 10 }))}
+                    onChange={val => setRewardForm(prev => ({ ...prev, pointsRequired: val }))}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Stok Tersedia</label>
-                  <input
-                    type="number"
-                    min="0"
+                  <NumericInput
+                    min={0}
+                    defaultValue={0}
                     required
                     value={rewardForm.stock}
-                    onChange={e => setRewardForm(prev => ({ ...prev, stock: Number(e.target.value) || 0 }))}
+                    onChange={val => setRewardForm(prev => ({ ...prev, stock: val }))}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>

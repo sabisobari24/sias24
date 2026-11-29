@@ -5,6 +5,7 @@ import { safeLocalStorageSet } from '../../utils/storageHelper';
 import { compressImageFile, compressBase64Image, convertGoogleDriveLink } from '../../utils/imageHelper';
 import { getSchoolClassName, isSameClass } from '../../utils/classUtils';
 import { INITIAL_WEB_CONTENT } from '../../data/initialWebContent';
+import NumericInput from '../common/NumericInput';
 import { 
   Users, 
   Award, 
@@ -1438,11 +1439,11 @@ export default function AdminPelatihPanel({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700 uppercase tracking-wide text-[10px]">Jumlah Peserta Hadir</label>
-                  <input
-                    type="number"
-                    min="1"
+                  <NumericInput
+                    min={1}
+                    defaultValue={1}
                     value={journalAttendees}
-                    onChange={(e) => setJournalAttendees(parseInt(e.target.value, 10) || 0)}
+                    onChange={(val) => setJournalAttendees(val)}
                     className="w-full px-3 py-2 bg-slate-50 border rounded-xl font-mono"
                   />
                 </div>

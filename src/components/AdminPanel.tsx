@@ -38,6 +38,7 @@ import {
   getRangeFileSuffix,
   getRangeTitleSuffix
 } from '../utils/exportDateFilter';
+import NumericInput from './common/NumericInput';
 
 interface AdminPanelProps {
   students: Student[];
@@ -3946,12 +3947,13 @@ export default function AdminPanel({
                     <option value="Sedang">Sedang</option>
                     <option value="Berat">Berat</option>
                   </select>
-                  <input
-                    type="number"
+                  <NumericInput
+                    min={0}
+                    defaultValue={15}
                     required
                     placeholder="Beban Poin (contoh: 15)"
                     value={violationTypeForm.points}
-                    onChange={(e) => setViolationTypeForm({ ...violationTypeForm, points: Number(e.target.value) })}
+                    onChange={(val) => setViolationTypeForm({ ...violationTypeForm, points: val })}
                     className="w-full px-2.5 py-1.5 bg-white border rounded"
                   />
                   <button type="submit" className="w-full bg-purple-600 text-white py-1.5 rounded-lg font-bold hover:bg-purple-700 transition-colors cursor-pointer">Simpan Aturan</button>
@@ -4054,12 +4056,12 @@ export default function AdminPanel({
                     Besaran Poin Terlambat (Sanksi)
                   </label>
                   <div className="relative">
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       max={100}
+                      defaultValue={5}
                       value={localLatePenaltyPoints}
-                      onChange={(e) => setLocalLatePenaltyPoints(Number(e.target.value))}
+                      onChange={(val) => setLocalLatePenaltyPoints(val)}
                       className="w-full pl-4 pr-12 py-2.5 text-sm border-2 border-rose-200 bg-white text-rose-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 font-black shadow-2xs"
                     />
                     <span className="absolute right-3.5 top-3 text-xs font-black text-rose-500">Poin</span>
@@ -5065,13 +5067,13 @@ export default function AdminPanel({
                     <label className="block text-slate-600 font-medium mb-1">
                       Nilai KKM / KKTP Target (Batas Lulus) <span className="text-rose-500">*</span>
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       max={100}
+                      defaultValue={75}
                       required
                       value={cbtKkm}
-                      onChange={(e) => setCbtKkm(Number(e.target.value) || 0)}
+                      onChange={(val) => setCbtKkm(val)}
                       placeholder="Misal: 75"
                       className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white border border-slate-200 rounded-lg transition-all outline-none font-medium text-slate-700"
                     />

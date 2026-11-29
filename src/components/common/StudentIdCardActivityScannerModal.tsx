@@ -11,6 +11,7 @@ import {
 import { playScannerBeep } from '../../utils/qrHelper';
 import { getSchoolClassName } from '../../utils/classUtils';
 import { resolveStudentAvatarUrl } from '../../utils/avatarHelper';
+import NumericInput from './NumericInput';
 import {
   X,
   Camera,
@@ -950,12 +951,12 @@ export default function StudentIdCardActivityScannerModal({
                       <div>
                         <label className="text-[11px] font-bold text-slate-700 block mb-1">Jumlah Disetor</label>
                         <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min="1"
-                            max="500"
+                          <NumericInput
+                            min={1}
+                            max={500}
+                            defaultValue={1}
                             value={ecoQty}
-                            onChange={(e) => setEcoQty(Number(e.target.value) || 1)}
+                            onChange={(val) => setEcoQty(val)}
                             className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800"
                           />
                           <span className="text-xs font-bold text-emerald-800 shrink-0">

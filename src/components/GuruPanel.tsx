@@ -42,6 +42,7 @@ import {
   getRangeTitleSuffix
 } from '../utils/exportDateFilter';
 import { getSchoolClassName, isSameClass } from '../utils/classUtils';
+import NumericInput from './common/NumericInput';
 
 interface GuruPanelProps {
   teacher: Teacher;
@@ -1960,23 +1961,23 @@ export default function GuruPanel({
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Jumlah Siswa Hadir</label>
-                        <input
-                          type="number"
-                          min="0"
+                        <NumericInput
+                          min={0}
+                          defaultValue={0}
                           required
                           value={journalPresent}
-                          onChange={(e) => setJournalPresent(parseInt(e.target.value) || 0)}
+                          onChange={(val) => setJournalPresent(val)}
                           className="w-full px-3 py-2 bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 font-semibold"
                         />
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Jumlah Siswa Gak Hadir</label>
-                        <input
-                          type="number"
-                          min="0"
+                        <NumericInput
+                          min={0}
+                          defaultValue={0}
                           required
                           value={journalAbsent}
-                          onChange={(e) => setJournalAbsent(parseInt(e.target.value) || 0)}
+                          onChange={(val) => setJournalAbsent(val)}
                           className="w-full px-3 py-2 bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 font-semibold text-rose-600"
                         />
                       </div>
@@ -2319,13 +2320,13 @@ export default function GuruPanel({
                       <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">
                         KKM / KKTP Target <span className="text-rose-500">*</span>
                       </label>
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
                         max={100}
+                        defaultValue={75}
                         required
                         value={examKkm}
-                        onChange={(e) => setExamKkm(Number(e.target.value) || 0)}
+                        onChange={(val) => setExamKkm(val)}
                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 font-semibold text-slate-700"
                         placeholder="75"
                       />

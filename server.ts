@@ -230,15 +230,94 @@ function extractZipEntryBuffer(zipBuffer: Buffer, targetName: string): Buffer | 
   return null;
 }
 
+function parseNumberingXmlServer(numberingXml: string): {
+  numToAbstract: Record<string, string>;
+  abstractFormats: Record<string, Record<string, string>>;
+} {
+  const numToAbstract: Record<string, string> = {};
+  const abstractFormats: Record<string, Record<string, string>> = {};
+
+  const abstractMatches = numberingXml.match(/<w:abstractNum\b[\s\S]*?<\/w:abstractNum>/g) || [];
+  for (const abs of abstractMatches) {
+    const absIdMatch = abs.match(/w:abstractNumId="([^"]+)"/);
+    if (!absIdMatch) continue;
+    const absId = absIdMatch[1];
+    abstractFormats[absId] = {};
+
+    const lvlMatches = abs.match(/<w:lvl\b[\s\S]*?<\/w:lvl>/g) || [];
+    for (const lvl of lvlMatches) {
+      const ilvlMatch = lvl.match(/w:ilvl="([^"]+)"/);
+      const fmtMatch = lvl.match(/<w:numFmt\b[^>]*w:val="([^"]+)"/);
+      if (ilvlMatch && fmtMatch) {
+        abstractFormats[absId][ilvlMatch[1]] = fmtMatch[1];
+      }
+    }
+  }
+
+  const numMatches = numberingXml.match(/<w:num\b[\s\S]*?<\/w:num>/g) || [];
+  for (const num of numMatches) {
+    const numIdMatch = num.match(/w:numId="([^"]+)"/);
+    const absRefMatch = num.match(/<w:abstractNumId\b[^>]*w:val="([^"]+)"/);
+    if (numIdMatch && absRefMatch) {
+      numToAbstract[numIdMatch[1]] = absRefMatch[1];
+    }
+  }
+
+  return { numToAbstract, abstractFormats };
+}
+
+function formatNumberingPrefixServer(fmt: string, count: number): string {
+  if (fmt === 'upperLetter') {
+    const idx = Math.max(0, (count - 1) % 26);
+    return `${String.fromCharCode(65 + idx)}. `;
+  }
+  if (fmt === 'lowerLetter') {
+    const idx = Math.max(0, (count - 1) % 26);
+    return `${String.fromCharCode(97 + idx)}. `;
+  }
+  if (fmt === 'decimal' || fmt === 'decimalZero') {
+    return `${count}. `;
+  }
+  return '';
+}
+
 function extractRichDocxText(docxBuffer: Buffer): string {
   const xmlBuf = extractZipEntryBuffer(docxBuffer, 'word/document.xml');
   if (!xmlBuf) return '';
   const xml = xmlBuf.toString('utf8');
+  const numberingBuf = extractZipEntryBuffer(docxBuffer, 'word/numbering.xml');
+  const numberingInfo = numberingBuf
+    ? parseNumberingXmlServer(numberingBuf.toString('utf8'))
+    : null;
 
+  const listCounters: Record<string, number> = {};
   const paragraphs = xml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];
   const lines: string[] = [];
 
   for (const pXml of paragraphs) {
+    let autoPrefix = '';
+    const numPrMatch = pXml.match(/<w:numPr\b[\s\S]*?<\/w:numPr>/);
+    if (numPrMatch && numberingInfo) {
+      const numIdMatch = numPrMatch[0].match(/<w:numId\b[^>]*w:val="([^"]+)"/);
+      const ilvlMatch = numPrMatch[0].match(/<w:ilvl\b[^>]*w:val="([^"]+)"/);
+      const numId = numIdMatch?.[1];
+      const ilvl = ilvlMatch?.[1] || '0';
+      if (numId) {
+        const counterKey = `${numId}:${ilvl}`;
+        if (ilvl === '0') {
+          Object.keys(listCounters).forEach((k) => {
+            if (k.startsWith(`${numId}:`) && k !== counterKey) {
+              delete listCounters[k];
+            }
+          });
+        }
+        listCounters[counterKey] = (listCounters[counterKey] || 0) + 1;
+        const absId = numberingInfo.numToAbstract[numId];
+        const fmt = (absId && numberingInfo.abstractFormats[absId]?.[ilvl]) || '';
+        autoPrefix = formatNumberingPrefixServer(fmt, listCounters[counterKey]);
+      }
+    }
+
     // Replace OMML math blocks inside this paragraph with readable math notation first
     let working = pXml.replace(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/g, (m) => ` ${convertOmmlToReadableText(m)} `);
     working = working.replace(/<m:oMath\b[\s\S]*?<\/m:oMath>/g, (m) => ` ${convertOmmlToReadableText(m)} `);
@@ -264,11 +343,14 @@ function extractRichDocxText(docxBuffer: Buffer): string {
       .replace(/<w:br\b[^>]*\/>/g, '\n')
       .replace(/<[^>]+>/g, '');
 
-    const textLine = decodeXmlEntities(normalizedP)
+    const rawLine = decodeXmlEntities(normalizedP)
       .replace(/[ \t]+/g, ' ')
       .trim();
 
-    if (!textLine) continue;
+    if (!rawLine) continue;
+
+    const alreadyHasPrefix = /^(\d+[.)]|[A-Ea-e][.)])\s/.test(rawLine);
+    const textLine = autoPrefix && !alreadyHasPrefix ? `${autoPrefix}${rawLine}` : rawLine;
 
     if (hasRedColor) {
       lines.push(`${textLine} [KUNCI_MERAH]`);

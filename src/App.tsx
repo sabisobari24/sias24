@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import {
   Shield,
   BookOpen,
@@ -3626,16 +3626,17 @@ export default function App({ initialMode }: AppProps = {}) {
   const disciplineRate = 98.2;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-slate-50/80 text-slate-800 font-sans antialiased">
       <AnimatePresence mode="wait">
         {pageMode === 'landing' ? (
           /* PUBLIC SCHOOL WEBSITE LAYOUT (index.html) */
           <motion.div
             key="public-site"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.28, ease: 'easeOut' }}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
             className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-800 antialiased"
           >
             {/* Header / Navigation Bar */}
@@ -3734,13 +3735,13 @@ export default function App({ initialMode }: AppProps = {}) {
 
             {/* Main Content Area */}
             <main className="w-full max-w-7xl 2xl:max-w-[1720px] mx-auto px-4 sm:px-6 md:px-8 2xl:px-12 py-6 md:py-8 flex-grow">
-              <AnimatePresence mode="wait" initial={false}>
+              <AnimatePresence mode="wait">
                 <motion.div
                   key={publicTab}
-                  initial={{ opacity: 0, y: 12 }}
+                  initial={{ opacity: 0, y: 16 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.28, ease: 'easeOut' }}
+                  exit={{ opacity: 0, y: -12 }}
+                  transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
                 >
                   {publicTab === 'beranda' && (
                     <WebHome 
@@ -5562,10 +5563,10 @@ export default function App({ initialMode }: AppProps = {}) {
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={(adminTabOverride !== null ? 'admin-panel' : activeRole || 'portal') + '-' + (activeUser?.id || 'guest')}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
+                    initial={{ opacity: 0, y: 14, scale: 0.992 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.15 }}
+                    transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
                   >
                     {adminTabOverride !== null ? (
                       <AdminPanel
@@ -6228,5 +6229,6 @@ export default function App({ initialMode }: AppProps = {}) {
         }
       />
     </div>
+    </MotionConfig>
   );
 }
