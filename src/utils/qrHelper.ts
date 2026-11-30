@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { Student, SchoolClass } from '../types';
 import { printHTML } from './printHelper';
 import { getEffectiveSchoolLogo, DEFAULT_SCHOOL_LOGO } from './schoolLogoHelper';
-import { getCardDesignConfig, getPresetById } from './cardDesignHelper';
+import { getCardDesignConfig, getPresetById, getEffectiveCardTagline } from './cardDesignHelper';
 import { getSchoolClassName } from './classUtils';
 import { resolveStudentAvatarUrl } from './avatarHelper';
 
@@ -110,6 +110,8 @@ export async function printSingleStudentCard(
 
   const cardConfig = getCardDesignConfig();
   const preset = getPresetById(cardConfig.presetId);
+  const cardTagline = cardConfig.cardTagline || getEffectiveCardTagline();
+  const cardTitle = localStorage.getItem('siakad_card_title') || 'KARTU TANDA PELAJAR';
 
   const html = `
     <!DOCTYPE html>
@@ -206,18 +208,36 @@ export async function printSingleStudentCard(
             line-height: 1.1;
           }
           .header-school {
-            font-size: 2.5mm;
+            font-size: 2.35mm;
             font-weight: 900;
             text-transform: uppercase;
             letter-spacing: 0.3px;
             color: #ffffff;
           }
-          .header-title {
-            font-size: 2mm;
-            font-weight: 700;
-            color: #fef08a;
-            letter-spacing: 0.5px;
+          .header-motto {
+            display: inline-block;
+            margin-top: 0.6mm;
+            background: #fbbf24;
+            color: #0f172a;
+            font-size: 1.55mm;
+            font-weight: 900;
             text-transform: uppercase;
+            letter-spacing: 0.35px;
+            padding: 0.35mm 1.3mm;
+            border-radius: 0.8mm;
+          }
+          .header-title {
+            font-size: 1.55mm;
+            font-weight: 800;
+            color: #fef08a;
+            letter-spacing: 0.4px;
+            text-transform: uppercase;
+            background: rgba(255, 255, 255, 0.14);
+            border: 0.4px solid rgba(255, 255, 255, 0.28);
+            padding: 0.5mm 1.4mm;
+            border-radius: 0.9mm;
+            white-space: nowrap;
+            flex-shrink: 0;
           }
           .header-sub {
             font-size: 1.5mm;
@@ -421,9 +441,9 @@ export async function printSingleStudentCard(
               </div>
               <div class="header-text">
                 <div class="header-school">${schoolName}</div>
-                <div class="header-title">Kartu Tanda Pelajar</div>
-                <div class="header-sub">Sistem Absensi & Administrasi Siswa</div>
+                <div><span class="header-motto">${cardTagline}</span></div>
               </div>
+              <div class="header-title">${cardTitle}</div>
             </div>
 
             <div class="card-body">
@@ -534,6 +554,8 @@ export async function printBatchStudentCards(
 
   const cardConfig = getCardDesignConfig();
   const preset = getPresetById(cardConfig.presetId);
+  const cardTagline = cardConfig.cardTagline || getEffectiveCardTagline();
+  const cardTitle = localStorage.getItem('siakad_card_title') || 'KARTU TANDA PELAJAR';
 
   // Generate QR codes for all students in parallel
   const cardsData = await Promise.all(
@@ -559,8 +581,9 @@ export async function printBatchStudentCards(
         </div>
         <div class="header-text">
           <div class="header-school">${schoolName}</div>
-          <div class="header-title">Kartu Tanda Pelajar</div>
+          <div><span class="header-motto">${cardTagline}</span></div>
         </div>
+        <div class="header-title">${cardTitle}</div>
       </div>
 
       <div class="card-body">
@@ -742,16 +765,34 @@ export async function printBatchStudentCards(
             line-height: 1.1;
           }
           .header-school {
-            font-size: 2.2mm;
+            font-size: 2.15mm;
             font-weight: 900;
             text-transform: uppercase;
             color: #ffffff;
           }
+          .header-motto {
+            display: inline-block;
+            margin-top: 0.45mm;
+            background: #fbbf24;
+            color: #0f172a;
+            font-size: 1.45mm;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            padding: 0.3mm 1.1mm;
+            border-radius: 0.7mm;
+          }
           .header-title {
-            font-size: 1.8mm;
-            font-weight: 700;
+            font-size: 1.45mm;
+            font-weight: 800;
             color: #fef08a;
             text-transform: uppercase;
+            background: rgba(255, 255, 255, 0.14);
+            border: 0.4px solid rgba(255, 255, 255, 0.28);
+            padding: 0.45mm 1.2mm;
+            border-radius: 0.8mm;
+            white-space: nowrap;
+            flex-shrink: 0;
           }
           .header-badge {
             font-size: 1.5mm;

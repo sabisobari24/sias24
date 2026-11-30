@@ -1042,6 +1042,7 @@ export interface CardDesignFirestoreSettings {
   footerNote?: string;
   cardLogo?: string;
   cardTitle?: string;
+  cardTagline?: string;
   cardSubtitle?: string;
   cardValidity?: string;
   issueDate?: string;

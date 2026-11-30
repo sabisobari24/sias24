@@ -1590,6 +1590,7 @@ export default function App({ initialMode }: AppProps = {}) {
           }
           if (design.headmasterNip) safeLocalStorageSet('siakad_headmaster_nip', design.headmasterNip);
           if (design.cardTitle) safeLocalStorageSet('siakad_card_title', design.cardTitle);
+          if (design.cardTagline) safeLocalStorageSet('siakad_card_tagline', design.cardTagline);
           if (design.cardSubtitle) safeLocalStorageSet('siakad_card_subtitle', design.cardSubtitle);
           if (design.cardValidity) safeLocalStorageSet('siakad_card_validity', design.cardValidity);
           if (design.issueDate) safeLocalStorageSet('siakad_card_issue_date', design.issueDate);

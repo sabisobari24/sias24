@@ -6,6 +6,7 @@ import { Student, SchoolClass } from '../types';
 import { getEffectiveSchoolLogo, DEFAULT_SCHOOL_LOGO } from './schoolLogoHelper';
 import { getSchoolClassName } from './classUtils';
 import { isCartoonOrPlaceholderAvatar, isFemaleGender } from './avatarHelper';
+import { getEffectiveCardTagline } from './cardDesignHelper';
 
 const escapeHtml = (val: unknown): string => {
   if (val === null || val === undefined) return '';
@@ -96,6 +97,7 @@ export interface CardAdminConfig {
   bgType: 'preset' | 'custom_image';
   customBgImage?: string;
   cardTitle: string;
+  cardTagline: string;
   cardSubtitle: string;
   cardValidity: string;
   showWatermark: boolean;
@@ -182,8 +184,9 @@ export function getFullCardAdminConfig(overrides?: Partial<CardAdminConfig>): Ca
     preset,
     bgType: (cardConfig.bgType as 'preset' | 'custom_image') || 'preset',
     customBgImage: cardConfig.customBgImage || '',
-    cardTitle: cardConfig.cardTitle || 'KARTU TANDA PELAJAR',
-    cardSubtitle: cardConfig.cardSubtitle || 'Sistem Absensi & Administrasi Siswa',
+    cardTitle: localStorage.getItem('siakad_card_title') || cardConfig.cardTitle || 'KARTU TANDA PELAJAR',
+    cardTagline: overrides?.cardTagline || getEffectiveCardTagline(),
+    cardSubtitle: localStorage.getItem('siakad_card_subtitle') || cardConfig.cardSubtitle || 'Sistem Absensi & Administrasi Siswa',
     cardValidity: cardConfig.cardValidity || 'Berlaku Selama Menjadi Siswa Aktif',
     showWatermark: cardConfig.showWatermark ?? true,
     watermarkOpacity: typeof cardConfig.watermarkOpacity === 'number' ? cardConfig.watermarkOpacity : 0.08,
@@ -478,6 +481,7 @@ async function createCardElements(
   const safeCustomBgUrl = isSafeMediaUrl(config.customBgImage, '');
   const safeSchoolName = escapeHtml(config.schoolName);
   const safeCardTitle = escapeHtml(config.cardTitle);
+  const safeCardTagline = escapeHtml(config.cardTagline || 'Berpacu dalam Prestasi');
   const safeCardValidity = escapeHtml(config.cardValidity);
   const safeCardSubtitle = escapeHtml(config.cardSubtitle);
   const safeBackTitle = escapeHtml(config.backTitle || 'KETENTUAN & TATA TERTIB KARTU');
@@ -495,19 +499,24 @@ async function createCardElements(
 
   frontEl.innerHTML = `
     <!-- Header: min-height 84px with generous vertical breathing room for font ascent -->
-    <div style="min-height: 84px; background: ${config.preset.headerCss}; border-bottom: 3.5px solid ${config.preset.borderCss}; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box;">
+    <div style="min-height: 84px; background: ${config.preset.headerCss}; border-bottom: 3.5px solid ${config.preset.borderCss}; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box;">
       <div style="display: flex; align-items: center; gap: 16px; min-width: 0; flex: 1;">
         <div style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
           <img src="${safeLogoUrl}" alt="Logo Sekolah" style="max-width: 56px; max-height: 56px; object-fit: contain;" />
         </div>
         <div style="min-width: 0; flex: 1;">
-          <div style="font-family: Arial, Helvetica, sans-serif; font-size: 20px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #ffffff; line-height: 1.35; padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+          <div style="font-family: Arial, Helvetica, sans-serif; font-size: 19px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #ffffff; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
             ${safeSchoolName}
           </div>
-          <div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; font-weight: 700; color: #fef08a; text-transform: uppercase; letter-spacing: 0.8px; line-height: 1.3;">
-            ${safeCardTitle}
+          <div style="margin-top: 4px;">
+            <span style="display: inline-block; background: #fbbf24; color: #0f172a; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.6px; padding: 3px 9px; border-radius: 6px; line-height: 1.2;">
+              ${safeCardTagline}
+            </span>
           </div>
         </div>
+      </div>
+      <div style="font-family: Arial, Helvetica, sans-serif; font-size: 12px; font-weight: 800; color: #fef08a; text-transform: uppercase; letter-spacing: 0.7px; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); padding: 6px 12px; border-radius: 8px; white-space: nowrap; flex-shrink: 0;">
+        ${safeCardTitle}
       </div>
     </div>
 

@@ -34,7 +34,8 @@ import {
   RULE_TEMPLATES,
   getCardDesignConfig,
   saveCardDesignConfig,
-  getPresetById
+  getPresetById,
+  getEffectiveCardTagline
 } from '../../utils/cardDesignHelper';
 import { saveCardDesignToFirestore } from '../../lib/firebase';
 import { printSingleStudentCard } from '../../utils/qrHelper';
@@ -54,6 +55,7 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
   const [cardTitle, setCardTitle] = useState<string>(
     localStorage.getItem('siakad_card_title') || 'KARTU TANDA PELAJAR'
   );
+  const [cardTagline, setCardTagline] = useState<string>(getEffectiveCardTagline);
   const [cardSubtitle, setCardSubtitle] = useState<string>(
     localStorage.getItem('siakad_card_subtitle') || 'Sistem Absensi & Administrasi Siswa'
   );
@@ -204,12 +206,14 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
         watermarkOpacity,
         backTitle,
         rules,
-        footerNote
+        footerNote,
+        cardTagline
       });
 
       // Save text properties safely without quota crashes
       safeLocalStorageSet('siakad_kop_school_title', schoolName);
       safeLocalStorageSet('siakad_card_title', cardTitle);
+      safeLocalStorageSet('siakad_card_tagline', cardTagline);
       safeLocalStorageSet('siakad_card_subtitle', cardSubtitle);
       safeLocalStorageSet('siakad_card_validity', cardValidity);
       safeLocalStorageSet('siakad_headmaster_name', headmasterName);
@@ -230,6 +234,7 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
         footerNote,
         cardLogo: logoUrl,
         cardTitle,
+        cardTagline,
         cardSubtitle,
         cardValidity,
         issueDate,
@@ -284,6 +289,7 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
     try {
       // Temporarily sync current input state to localStorage so config reflects unsaved edits
       localStorage.setItem('siakad_card_title', cardTitle);
+      localStorage.setItem('siakad_card_tagline', cardTagline);
       localStorage.setItem('siakad_card_subtitle', cardSubtitle);
       localStorage.setItem('siakad_card_validity', cardValidity);
       localStorage.setItem('siakad_headmaster_name', headmasterName);
@@ -675,12 +681,22 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
                   />
                 </div>
                 <div className="space-y-1">
-                  <span className="text-[11px] font-semibold text-slate-600">Judul Kartu (Baris 2)</span>
+                  <span className="text-[11px] font-semibold text-slate-600">Judul Kartu (Kanan Atas)</span>
                   <input
                     type="text"
                     value={cardTitle}
                     onChange={(e) => setCardTitle(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase font-bold"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <span className="text-[11px] font-semibold text-slate-600">Tagline / Motto Sekolah (Bagian Atas Kartu, seperti Beranda)</span>
+                  <input
+                    type="text"
+                    value={cardTagline}
+                    onChange={(e) => setCardTagline(e.target.value)}
+                    placeholder="Contoh: Berpacu dalam Prestasi"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none font-bold"
                   />
                 </div>
                 <div className="space-y-1">
@@ -923,7 +939,7 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
                     }}
                   >
                     {/* Header Pita */}
-                    <div className={`${activePreset.headerTailwind} px-3 py-2 flex items-center justify-between ${activePreset.borderAccent}`}>
+                    <div className={`${activePreset.headerTailwind} px-3 py-2 flex items-center justify-between gap-2 ${activePreset.borderAccent}`}>
                       <div className="flex items-center gap-2 min-w-0">
                         {/* Logo Sekolah di Sebelah Kiri - Tanpa Kotak Kontras & Tanpa Border */}
                         <div className="w-8 h-8 flex items-center justify-center shrink-0 bg-transparent border-0 outline-none shadow-none">
@@ -939,15 +955,20 @@ export default function SettingKartuPelajar({ classes = [] }: { classes?: School
                             }}
                           />
                         </div>
-                        <div className="leading-tight truncate">
-                          <div className="text-[10px] font-black tracking-wide uppercase text-white truncate">
+                        <div className="leading-tight min-w-0">
+                          <div className="text-[9.5px] font-black tracking-wide uppercase text-white truncate">
                             {schoolName}
                           </div>
-                          <div className="text-[7.5px] font-bold text-amber-300 tracking-wider uppercase">
-                            {cardTitle}
+                          <div className="mt-0.5">
+                            <span className="inline-block text-[7px] bg-amber-400 text-slate-950 font-black px-1.5 py-0.5 rounded uppercase tracking-wider shadow-xs">
+                              {cardTagline || 'Berpacu dalam Prestasi'}
+                            </span>
                           </div>
                         </div>
                       </div>
+                      <span className="text-[7px] font-black text-amber-200 tracking-wider uppercase px-1.5 py-0.5 rounded bg-white/15 border border-white/25 shrink-0 whitespace-nowrap">
+                        {cardTitle}
+                      </span>
                     </div>
 
                     {/* Body */}

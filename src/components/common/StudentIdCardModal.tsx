@@ -3,7 +3,7 @@ import { Student, SchoolClass } from '../../types';
 import { getSchoolClassName } from '../../utils/classUtils';
 import { generateNISNQRCode, printSingleStudentCard } from '../../utils/qrHelper';
 import { getEffectiveSchoolLogo, DEFAULT_SCHOOL_LOGO } from '../../utils/schoolLogoHelper';
-import { getCardDesignConfig, getPresetById, CardDesignConfig } from '../../utils/cardDesignHelper';
+import { getCardDesignConfig, getPresetById, getEffectiveCardTagline, CardDesignConfig } from '../../utils/cardDesignHelper';
 import { downloadSingleStudentCardPDF } from '../../utils/cardPdfHelper';
 import { resolveStudentAvatarUrl } from '../../utils/avatarHelper';
 import { X, Printer, QrCode, CreditCard, RotateCw, CheckCircle2, ShieldCheck, Download, Sparkles, FileDown, Loader2, ChevronDown, Check, AlertCircle } from 'lucide-react';
@@ -171,7 +171,7 @@ export default function StudentIdCardModal({
                 }}
               >
                 {/* Header Pita Kartu */}
-                <div className={`${activePreset.headerTailwind} px-3 py-2 flex items-center justify-between ${activePreset.borderAccent}`}>
+                <div className={`${activePreset.headerTailwind} px-3 py-2 flex items-center justify-between gap-2 ${activePreset.borderAccent}`}>
                   {/* Logo Sekolah di Sebelah Kiri */}
                   <div className="flex items-center gap-2.5 min-w-0">
                     {/* Logo Sekolah di Sebelah Kiri Tanpa Kotak Kontras & Tanpa Border */}
@@ -188,15 +188,20 @@ export default function StudentIdCardModal({
                         }}
                       />
                     </div>
-                    <div className="leading-tight truncate">
-                      <div className="text-[10.5px] font-black tracking-wide uppercase text-white truncate">
+                    <div className="leading-tight min-w-0">
+                      <div className="text-[10px] font-black tracking-wide uppercase text-white truncate">
                         {effectiveSchoolName}
                       </div>
-                      <div className="text-[8px] font-bold text-amber-300 tracking-wider uppercase">
-                        KARTU TANDA PELAJAR
+                      <div className="mt-0.5">
+                        <span className="inline-block text-[7.5px] bg-amber-400 text-slate-950 font-black px-1.5 py-0.5 rounded uppercase tracking-wider shadow-xs">
+                          {cardConfig.cardTagline || getEffectiveCardTagline()}
+                        </span>
                       </div>
                     </div>
                   </div>
+                  <span className="text-[7.5px] font-black text-amber-200 tracking-wider uppercase px-1.5 py-0.5 rounded bg-white/15 border border-white/25 shrink-0 whitespace-nowrap">
+                    {localStorage.getItem('siakad_card_title') || 'KARTU TANDA PELAJAR'}
+                  </span>
                 </div>
 
                 {/* Body Kartu */}

@@ -120,6 +120,24 @@ export interface CardDesignConfig {
   backTitle: string;
   rules: string[];
   footerNote: string;
+  cardTagline?: string;
+}
+
+export function getEffectiveCardTagline(): string {
+  if (typeof window === 'undefined') return 'Berpacu dalam Prestasi';
+  const saved = (localStorage.getItem('siakad_card_tagline') || '').trim();
+  if (saved) return saved;
+  try {
+    const homeRaw = localStorage.getItem('siakad_web_home_content');
+    if (homeRaw) {
+      const parsed = JSON.parse(homeRaw);
+      const motto = String(parsed?.headerMotto || '').trim();
+      if (motto) return motto;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'Berpacu dalam Prestasi';
 }
 
 export const DEFAULT_CARD_RULES: string[] = [
@@ -176,7 +194,8 @@ export function getCardDesignConfig(): CardDesignConfig {
       watermarkOpacity: 0.1,
       backTitle: 'Ketentuan & Tata Tertib Kartu',
       rules: DEFAULT_CARD_RULES,
-      footerNote: 'Bila menemukan kartu ini harap kembalikan ke SMPN 50 Jakarta atau hubungi (021) 8580550.'
+      footerNote: 'Bila menemukan kartu ini harap kembalikan ke SMPN 50 Jakarta atau hubungi (021) 8580550.',
+      cardTagline: 'Berpacu dalam Prestasi'
     };
   }
 
@@ -187,6 +206,7 @@ export function getCardDesignConfig(): CardDesignConfig {
   const watermarkOpacity = parseFloat(localStorage.getItem('siakad_card_watermark_opacity') || '0.1');
   const backTitle = localStorage.getItem('siakad_card_back_title') || 'Ketentuan & Tata Tertib Kartu';
   const footerNote = localStorage.getItem('siakad_card_footer_note') || 'Bila menemukan kartu ini harap kembalikan ke SMPN 50 Jakarta atau hubungi (021) 8580550.';
+  const cardTagline = getEffectiveCardTagline();
 
   // Retrieve rules: either from JSON array or fallback to legacy rule1, rule2, rule3
   let rules = DEFAULT_CARD_RULES;
@@ -218,7 +238,8 @@ export function getCardDesignConfig(): CardDesignConfig {
     watermarkOpacity,
     backTitle,
     rules,
-    footerNote
+    footerNote,
+    cardTagline
   };
 }
 
@@ -246,6 +267,9 @@ export function saveCardDesignConfig(config: Partial<CardDesignConfig>): void {
     }
     if (config.footerNote !== undefined) {
       safeLocalStorageSet('siakad_card_footer_note', config.footerNote);
+    }
+    if (config.cardTagline !== undefined) {
+      safeLocalStorageSet('siakad_card_tagline', config.cardTagline);
     }
     if (config.rules !== undefined) {
       safeLocalStorageSet('siakad_card_rules', JSON.stringify(config.rules));
