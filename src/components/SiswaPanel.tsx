@@ -215,35 +215,19 @@ export default function SiswaPanel({
   };
   const [isEcoCertOpen, setIsEcoCertOpen] = useState(false);
   const [activeExamForBrowser, setActiveExamForBrowser] = useState<ExamSchedule | null>(null);
-  const [completedExamIds, setCompletedExamIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`siakad_completed_exams_${student.id}`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [completedExamIds, setCompletedExamIds] = useState<string[]>([]);
 
   useEffect(() => {
+    setCompletedExamIds([]);
     try {
-      const saved = localStorage.getItem(`siakad_completed_exams_${student.id}`);
-      setCompletedExamIds(saved ? JSON.parse(saved) : []);
+      localStorage.removeItem(`siakad_completed_exams_${student.id}`);
     } catch {
-      setCompletedExamIds([]);
+      /* ignore */
     }
   }, [student.id]);
 
   const handleMarkExamCompleted = (examId: string) => {
-    setCompletedExamIds((prev) => {
-      if (prev.includes(examId)) return prev;
-      const updated = [...prev, examId];
-      try {
-        localStorage.setItem(`siakad_completed_exams_${student.id}`, JSON.stringify(updated));
-      } catch (err) {
-        console.warn('Could not persist completed exams locally:', err);
-      }
-      return updated;
-    });
+    setCompletedExamIds((prev) => (prev.includes(examId) ? prev : [...prev, examId]));
   };
 
   useEffect(() => {

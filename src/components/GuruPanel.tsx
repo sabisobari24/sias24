@@ -29,7 +29,7 @@ import { safeLocalStorageSet } from '../utils/storageHelper';
 import ConfirmModal from './ConfirmModal';
 import BankSoalManager from './BankSoalManager';
 import AttendancePhotoPreviewModal from './common/AttendancePhotoPreviewModal';
-import { CbtScoreExporter } from './CbtScoreExporter';
+import { CbtScoreExporter, CbtResetTarget } from './CbtScoreExporter';
 import { syncCollection } from '../lib/firebase';
 import ELearningPanel from './ELearningPanel';
 import { useDownload } from '../context/DownloadContext';
@@ -62,7 +62,9 @@ interface GuruPanelProps {
   studentSubmissions?: StudentExamSubmission[];
   examGrades?: ExamGrade[];
   onAddExamSchedule?: (schedule: Omit<ExamSchedule, 'id'>) => void;
+  onUpdateExamSchedule?: (schedule: ExamSchedule) => void;
   onDeleteExamSchedule?: (id: string) => void;
+  onResetCbtResults?: (targets: CbtResetTarget[]) => Promise<void> | void;
   onSwitchRole?: (role: any) => void;
   counselorNotes?: CounselorNote[];
   onAddCounselorNote?: (note: Omit<CounselorNote, 'id'>) => void;
@@ -120,7 +122,9 @@ export default function GuruPanel({
   studentSubmissions = [],
   examGrades = [],
   onAddExamSchedule,
+  onUpdateExamSchedule,
   onDeleteExamSchedule,
+  onResetCbtResults,
   onSwitchRole,
   counselorNotes = [],
   onAddCounselorNote,
@@ -245,12 +249,46 @@ export default function GuruPanel({
   const [examStartTime, setExamStartTime] = useState<string>('07:30');
   const [examEndTime, setExamEndTime] = useState<string>('09:00');
   const [examRoomStr, setExamRoomStr] = useState<string>('Laboratorium Komputer / CBT');
-  const [examTypeStr, setExamTypeStr] = useState<'Evaluasi Harian' | 'Latihan Soal' | 'UTS'>('Evaluasi Harian');
+  const [examTypeStr, setExamTypeStr] = useState<string>('Evaluasi Harian');
   const [examGoogleFormUrl, setExamGoogleFormUrl] = useState<string>('');
   const [examMethod, setExamMethod] = useState<'gform' | 'bank_soal'>('gform');
   const [selectedBankId, setSelectedBankId] = useState<string>('');
   const [examKkm, setExamKkm] = useState<number>(75);
+  const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  const examFormRef = React.useRef<HTMLDivElement>(null);
   const [teacherBanks, setTeacherBanks] = useState<QuestionBank[]>([]);
+
+  const parseExamTimeRange = (timeStr?: string): { start: string; end: string } => {
+    const matches = Array.from(String(timeStr || '').matchAll(/(\d{1,2})[:.](\d{2})/g));
+    if (matches.length >= 2) {
+      return {
+        start: `${matches[0][1].padStart(2, '0')}:${matches[0][2]}`,
+        end: `${matches[1][1].padStart(2, '0')}:${matches[1][2]}`,
+      };
+    }
+    if (matches.length === 1) {
+      return {
+        start: `${matches[0][1].padStart(2, '0')}:${matches[0][2]}`,
+        end: '09:00',
+      };
+    }
+    return { start: '07:30', end: '09:00' };
+  };
+
+  const resetExamForm = () => {
+    setEditingExamId(null);
+    setExamSubject('Pendidikan Agama dan Budi Pekerti');
+    setExamClass('all');
+    setExamDateStr('');
+    setExamStartTime('07:30');
+    setExamEndTime('09:00');
+    setExamRoomStr('Laboratorium Komputer / CBT');
+    setExamTypeStr('Evaluasi Harian');
+    setExamGoogleFormUrl('');
+    setSelectedBankId('');
+    setExamMethod('gform');
+    setExamKkm(75);
+  };
 
   // Synchronize question banks for current teacher
   useEffect(() => {
@@ -622,10 +660,14 @@ export default function GuruPanel({
   // Submit CBT Exam Schedule
   const handleSubmitExam = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onAddExamSchedule) return;
 
     if (!examClass) {
       showError('Silakan pilih minimal 1 Kelas Target!');
+      return;
+    }
+
+    if (examMethod === 'gform' && !examGoogleFormUrl.trim()) {
+      showError('Silakan masukan Tautan Google Form!');
       return;
     }
 
@@ -634,27 +676,48 @@ export default function GuruPanel({
       return;
     }
 
+    if (editingExamId && onUpdateExamSchedule) {
+      const existing = examSchedules.find((s) => s.id === editingExamId);
+      onUpdateExamSchedule({
+        ...(existing || { id: editingExamId }),
+        id: editingExamId,
+        subject: examSubject,
+        classId: examClass,
+        date: examDateStr,
+        time: `${examStartTime} - ${examEndTime}`,
+        room: examRoomStr.trim() || 'Laboratorium Komputer / CBT',
+        type: examTypeStr,
+        examType: examTypeStr,
+        kkm: Number(examKkm) || 75,
+        googleFormUrl: examMethod === 'gform' ? examGoogleFormUrl.trim() : undefined,
+        questionBankId: examMethod === 'bank_soal' ? selectedBankId : undefined,
+        teacherId: existing?.teacherId || teacher.id,
+        teacherName: existing?.teacherName || teacher.name,
+      });
+      resetExamForm();
+      setSuccessMsg('Perubahan jadwal ujian CBT berhasil disimpan dan disinkronkan ke siswa!');
+      setTimeout(() => setSuccessMsg(''), 5000);
+      return;
+    }
+
+    if (!onAddExamSchedule) return;
+
     onAddExamSchedule({
       subject: examSubject,
       classId: examClass,
       date: examDateStr,
       time: `${examStartTime} - ${examEndTime}`,
-      room: examRoomStr,
+      room: examRoomStr.trim() || 'Laboratorium Komputer / CBT',
       type: examTypeStr,
       examType: examTypeStr,
       kkm: Number(examKkm) || 75,
-      googleFormUrl: examMethod === 'gform' ? examGoogleFormUrl : undefined,
+      googleFormUrl: examMethod === 'gform' ? examGoogleFormUrl.trim() : undefined,
       questionBankId: examMethod === 'bank_soal' ? selectedBankId : undefined,
       teacherId: teacher.id,
       teacherName: teacher.name,
     });
 
-    setExamSubject('Pendidikan Agama dan Budi Pekerti');
-    setExamClass('all');
-    setExamGoogleFormUrl('');
-    setSelectedBankId('');
-    setExamMethod('gform');
-    setExamKkm(75);
+    resetExamForm();
     setSuccessMsg('Jadwal ujian CBT berhasil disimpan dan akan terbit di akun siswa!');
     setTimeout(() => setSuccessMsg(''), 5000);
   };
@@ -2185,10 +2248,34 @@ export default function GuruPanel({
               )}
             </div>
 
-            <div className="bg-white rounded-xl p-6 border shadow-sm space-y-6">
-              <div>
-                <h3 className="font-bold text-slate-800 text-lg">Kelola Jadwal Ujian CBT</h3>
-                <p className="text-xs text-slate-500">Buat jadwal evaluasi, latihan, atau UTS. Jadwal ini akan otomatis sinkron ke akun siswa.</p>
+            <div ref={examFormRef} className={`bg-white rounded-xl p-6 border shadow-sm space-y-6 transition-all ${editingExamId ? 'ring-2 ring-amber-400 border-amber-300' : ''}`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-slate-800 text-lg flex items-center gap-2">
+                    {editingExamId ? (
+                      <>
+                        <Edit className="w-5 h-5 text-amber-600" />
+                        <span>Edit Jadwal Ujian CBT</span>
+                      </>
+                    ) : (
+                      <span>Kelola Jadwal Ujian CBT</span>
+                    )}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {editingExamId
+                      ? 'Sesuaikan tanggal, jam pelaksanaan, ruang, atau target kelas lalu simpan perubahan.'
+                      : 'Buat jadwal evaluasi, latihan, atau UTS. Jadwal ini akan otomatis sinkron ke akun siswa.'}
+                  </p>
+                </div>
+                {editingExamId && (
+                  <button
+                    type="button"
+                    onClick={resetExamForm}
+                    className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    Batal Edit
+                  </button>
+                )}
               </div>
 
               <form onSubmit={handleSubmitExam} className="bg-slate-50 p-5 rounded-xl border border-slate-200 text-sm grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2257,12 +2344,15 @@ export default function GuruPanel({
                     <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Kategori Ujian</label>
                     <select
                       value={examTypeStr}
-                      onChange={(e) => setExamTypeStr(e.target.value as any)}
+                      onChange={(e) => setExamTypeStr(e.target.value)}
                       className="w-full px-3 py-2 bg-white border rounded-lg font-semibold text-slate-700 focus:outline-none"
                     >
                       <option value="Evaluasi Harian">Evaluasi Harian</option>
                       <option value="Latihan Soal">Latihan Soal</option>
                       <option value="UTS">UTS (Ujian Tengah Semester)</option>
+                      <option value="UAS">UAS (Ujian Akhir Semester)</option>
+                      <option value="Harian">Harian</option>
+                      <option value="Simulasi">Simulasi</option>
                     </select>
                   </div>
                 </div>
@@ -2392,13 +2482,24 @@ export default function GuruPanel({
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    className="w-full bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-xl font-bold transition-all shadow cursor-pointer flex items-center justify-center gap-1"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Terbitkan Jadwal Ujian
-                  </button>
+                  <div className="flex gap-2">
+                    {editingExamId && (
+                      <button
+                        type="button"
+                        onClick={resetExamForm}
+                        className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer transition-all"
+                      >
+                        Batal
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className={`flex-1 ${editingExamId ? 'bg-amber-600 hover:bg-amber-700' : 'bg-teal-600 hover:bg-teal-700'} text-white py-2 rounded-xl font-bold transition-all shadow cursor-pointer flex items-center justify-center gap-1`}
+                    >
+                      {editingExamId ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                      <span>{editingExamId ? 'Simpan Perubahan Jadwal' : 'Terbitkan Jadwal Ujian'}</span>
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -2412,58 +2513,113 @@ export default function GuruPanel({
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {examSchedules
                     .filter(s => s.teacherId === teacher.id)
-                    .map((s) => (
-                      <div key={s.id} className="border rounded-xl p-4 space-y-3 bg-slate-50/50">
-                        <div className="flex justify-between items-start">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            s.examType === 'UTS' ? 'bg-rose-100 text-rose-800 border border-rose-200' :
-                            s.examType === 'Latihan Soal' ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' :
-                            'bg-amber-100 text-amber-800 border border-amber-200'
-                          }`}>
-                            {s.examType}
-                          </span>
-                          {onDeleteExamSchedule && (
-                            <button
-                              onClick={() => {
-                                triggerConfirm(
-                                  'Batalkan Jadwal Ujian',
-                                  `Apakah Anda yakin ingin membatalkan jadwal ujian ${s.subject}?`,
-                                  () => onDeleteExamSchedule(s.id),
-                                  'Ya, Batalkan'
-                                );
-                              }}
-                              className="text-slate-400 hover:text-rose-600 transition-colors p-1"
-                            >
-                              <Trash className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                        <div>
-                          <h5 className="font-bold text-slate-800 text-sm leading-tight">{s.subject}</h5>
-                          <p className="text-xs text-teal-700 font-bold mt-1">Kelas: {s.classId === 'all' ? 'Semua Kelas' : s.classId.split(',').map(id => getSchoolClassName(id.trim(), classes) || id.trim()).join(', ')}</p>
-                        </div>
-                        <div className="text-xs text-slate-500 space-y-1 bg-white p-2 rounded-lg border border-slate-100">
-                          <p>📅 <strong>Tanggal:</strong> {s.date}</p>
-                          <p>⏰ <strong>Waktu:</strong> {s.time}</p>
-                          <p>📍 <strong>Ruang:</strong> {s.room}</p>
-                        </div>
-                        {s.googleFormUrl ? (
-                          <a
-                            href={s.googleFormUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block text-center text-xs bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 rounded-lg font-semibold transition-all"
-                          >
-                            Buka Link Google Form
-                          </a>
-                        ) : s.questionBankId ? (
-                          <div className="text-[11px] text-center bg-teal-50 border border-teal-100 text-teal-700 py-1.5 rounded-lg font-bold flex items-center justify-center gap-1">
-                            <Database className="w-3.5 h-3.5" />
-                            <span>Link CBT: Bank Soal Terhubung</span>
+                    .map((s) => {
+                      const isBeingEdited = editingExamId === s.id;
+                      return (
+                        <div
+                          key={s.id}
+                          className={`border rounded-xl p-4 space-y-3 transition-all ${
+                            isBeingEdited ? 'bg-amber-50/70 border-amber-300 ring-1 ring-amber-300' : 'bg-slate-50/50'
+                          }`}
+                        >
+                          <div className="flex justify-between items-start gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                s.examType === 'UTS' ? 'bg-rose-100 text-rose-800 border border-rose-200' :
+                                s.examType === 'Latihan Soal' ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' :
+                                'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}>
+                                {s.examType || s.type}
+                              </span>
+                              {isBeingEdited && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-200 text-amber-900">
+                                  Sedang Diedit
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {onUpdateExamSchedule && (
+                                <button
+                                  type="button"
+                                  title="Edit Jadwal Ujian"
+                                  onClick={() => {
+                                    const { start, end } = parseExamTimeRange(s.time);
+                                    setEditingExamId(s.id);
+                                    setExamSubject(s.subject || 'Pendidikan Agama dan Budi Pekerti');
+                                    setExamClass(s.classId || 'all');
+                                    setExamDateStr(s.date || '');
+                                    setExamStartTime(start);
+                                    setExamEndTime(end);
+                                    setExamRoomStr(s.room || 'Laboratorium Komputer / CBT');
+                                    setExamTypeStr(s.examType || s.type || 'Evaluasi Harian');
+                                    setExamKkm(s.kkm ?? 75);
+                                    if (s.questionBankId) {
+                                      setExamMethod('bank_soal');
+                                      setSelectedBankId(s.questionBankId);
+                                      setExamGoogleFormUrl('');
+                                    } else {
+                                      setExamMethod('gform');
+                                      setExamGoogleFormUrl(s.googleFormUrl || '');
+                                      setSelectedBankId('');
+                                    }
+                                    examFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                                  }}
+                                  className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 transition-colors p-1 rounded-md cursor-pointer"
+                                >
+                                  <Edit className="w-4 h-4" />
+                                </button>
+                              )}
+                              {onDeleteExamSchedule && (
+                                <button
+                                  type="button"
+                                  title="Hapus Jadwal Ujian"
+                                  onClick={() => {
+                                    triggerConfirm(
+                                      'Batalkan Jadwal Ujian',
+                                      `Apakah Anda yakin ingin membatalkan jadwal ujian ${s.subject}?`,
+                                      () => {
+                                        if (editingExamId === s.id) {
+                                          resetExamForm();
+                                        }
+                                        onDeleteExamSchedule(s.id);
+                                      },
+                                      'Ya, Batalkan'
+                                    );
+                                  }}
+                                  className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors p-1 rounded-md cursor-pointer"
+                                >
+                                  <Trash className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        ) : null}
-                      </div>
-                    ))}
+                          <div>
+                            <h5 className="font-bold text-slate-800 text-sm leading-tight">{s.subject}</h5>
+                            <p className="text-xs text-teal-700 font-bold mt-1">Kelas: {s.classId === 'all' ? 'Semua Kelas' : s.classId.split(',').map(id => getSchoolClassName(id.trim(), classes) || id.trim()).join(', ')}</p>
+                          </div>
+                          <div className="text-xs text-slate-500 space-y-1 bg-white p-2 rounded-lg border border-slate-100">
+                            <p>📅 <strong>Tanggal:</strong> {s.date}</p>
+                            <p>⏰ <strong>Waktu:</strong> {s.time}</p>
+                            <p>📍 <strong>Ruang:</strong> {s.room}</p>
+                          </div>
+                          {s.googleFormUrl ? (
+                            <a
+                              href={s.googleFormUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block text-center text-xs bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 rounded-lg font-semibold transition-all"
+                            >
+                              Buka Link Google Form
+                            </a>
+                          ) : s.questionBankId ? (
+                            <div className="text-[11px] text-center bg-teal-50 border border-teal-100 text-teal-700 py-1.5 rounded-lg font-bold flex items-center justify-center gap-1">
+                              <Database className="w-3.5 h-3.5" />
+                              <span>Link CBT: Bank Soal Terhubung</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </div>
@@ -2475,6 +2631,7 @@ export default function GuruPanel({
               studentSubmissions={studentSubmissions}
               examGrades={examGrades}
               examSchedules={examSchedules}
+              onResetCbtResults={onResetCbtResults}
             />
           </div>
         )}

@@ -94,15 +94,8 @@ const STAFF_REALTIME_ROLES = new Set<string>([
 const STUDENT_DELTA_COLLECTIONS = [
   'settings',
   'exam_schedules',
-  'exam_grades',
-  'student_permits',
-  'elearning_materials',
-  'violations',
-  'homeroom_notes',
-  'counselor_notes',
   'bimbingan_schedules',
   'pemberkasan_schedules',
-  'eco_deposits',
 ];
 
 type StatusCallback = (status: 'online' | 'offline' | 'high_latency', latency?: number) => void;

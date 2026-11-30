@@ -84,6 +84,26 @@ CREATE INDEX IF NOT EXISTS idx_sias_docs_elearning_progress_student
     ON public.sias_documents ((data->>'studentId'))
     WHERE collection_name = 'elearning_progress';
 
+CREATE INDEX IF NOT EXISTS idx_sias_docs_students_parent_phone
+    ON public.sias_documents ((data->>'parentPhone'))
+    WHERE collection_name = 'students';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_students_parent_email
+    ON public.sias_documents ((data->>'parentEmail'))
+    WHERE collection_name = 'students';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_parent_messages_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'parent_messages';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_eco_deposits_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'eco_deposits';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_eco_redemptions_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'eco_redemptions';
+
 -- Tingkatkan batas timeout query untuk anon agar paginasi data besar tidak terputus (default Supabase 3s)
 DO $$
 BEGIN

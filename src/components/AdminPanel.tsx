@@ -8,7 +8,7 @@ import { useDownload, DownloadActionItem } from '../context/DownloadContext';
 import { getSchoolClassName, isSameClass } from '../utils/classUtils';
 import ConfirmModal from './ConfirmModal';
 import WebContentEditor from './WebContentEditor';
-import { CbtScoreExporter } from './CbtScoreExporter';
+import { CbtScoreExporter, CbtResetTarget } from './CbtScoreExporter';
 import StudentIdCardModal from './common/StudentIdCardModal';
 import BatchStudentCardsModal from './common/BatchStudentCardsModal';
 import AttendanceQrScannerModal from './common/AttendanceQrScannerModal';
@@ -68,7 +68,9 @@ interface AdminPanelProps {
   onResetDatabase: () => void;
   onClearDatabase?: () => void;
   onAddExamSchedule: (schedule: Omit<ExamSchedule, 'id'>) => void;
+  onUpdateExamSchedule?: (schedule: ExamSchedule) => void;
   onDeleteExamSchedule: (id: string) => void;
+  onResetCbtResults?: (targets: CbtResetTarget[]) => Promise<void> | void;
   onAddStudentsBatch: (sList: Student[]) => void;
   onAddTeachersBatch: (tList: Teacher[]) => void;
   headmasterName: string;
@@ -161,7 +163,9 @@ export default function AdminPanel({
   onResetDatabase,
   onClearDatabase,
   onAddExamSchedule,
+  onUpdateExamSchedule,
   onDeleteExamSchedule,
+  onResetCbtResults,
   onAddStudentsBatch,
   onAddTeachersBatch,
   headmasterName,
@@ -656,9 +660,43 @@ export default function AdminPanel({
   const [cbtStartTime, setCbtStartTime] = useState('07:30');
   const [cbtEndTime, setCbtEndTime] = useState('09:00');
   const [cbtRoom, setCbtRoom] = useState('Ruang CBT-01');
-  const [cbtType, setCbtType] = useState<'UTS' | 'UAS' | 'Harian' | 'Simulasi'>('UTS');
+  const [cbtType, setCbtType] = useState<string>('UTS');
   const [cbtGoogleFormUrl, setCbtGoogleFormUrl] = useState('');
   const [cbtKkm, setCbtKkm] = useState<number>(75);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const cbtFormRef = useRef<HTMLDivElement>(null);
+
+  const parseExamTimeRange = (timeStr?: string): { start: string; end: string } => {
+    const matches = Array.from(String(timeStr || '').matchAll(/(\d{1,2})[:.](\d{2})/g));
+    if (matches.length >= 2) {
+      return {
+        start: `${matches[0][1].padStart(2, '0')}:${matches[0][2]}`,
+        end: `${matches[1][1].padStart(2, '0')}:${matches[1][2]}`,
+      };
+    }
+    if (matches.length === 1) {
+      return {
+        start: `${matches[0][1].padStart(2, '0')}:${matches[0][2]}`,
+        end: '09:00',
+      };
+    }
+    return { start: '07:30', end: '09:00' };
+  };
+
+  const resetCbtForm = () => {
+    setEditingScheduleId(null);
+    setCbtSubject('Pendidikan Agama dan Budi Pekerti');
+    setCbtClassId('all');
+    setCbtDate('');
+    setCbtStartTime('07:30');
+    setCbtEndTime('09:00');
+    setCbtRoom('Ruang CBT-01');
+    setCbtType('UTS');
+    setCbtGoogleFormUrl('');
+    setSelectedBankId('');
+    setCbtMethod('bank_soal');
+    setCbtKkm(75);
+  };
 
   // State for forms
   const [isAddingStudent, setIsAddingStudent] = useState(false);
@@ -4838,12 +4876,38 @@ export default function AdminPanel({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Add Exam Schedule Form */}
-              <div className="bg-white rounded-xl p-5 border shadow-sm space-y-4 h-fit">
-                <h4 className="font-bold text-slate-800 flex items-center gap-2 pb-2 border-b">
-                  <Plus className="w-5 h-5 text-purple-600" />
-                  <span>Jadwal Ujian Baru</span>
-                </h4>
+              {/* Add / Edit Exam Schedule Form */}
+              <div ref={cbtFormRef} className={`bg-white rounded-xl p-5 border shadow-sm space-y-4 h-fit transition-all ${editingScheduleId ? 'ring-2 ring-amber-400 border-amber-300' : ''}`}>
+                <div className="flex items-center justify-between pb-2 border-b gap-2">
+                  <h4 className="font-bold text-slate-800 flex items-center gap-2">
+                    {editingScheduleId ? (
+                      <>
+                        <Edit2 className="w-5 h-5 text-amber-600" />
+                        <span>Edit Jadwal Ujian CBT</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-5 h-5 text-purple-600" />
+                        <span>Jadwal Ujian Baru</span>
+                      </>
+                    )}
+                  </h4>
+                  {editingScheduleId && (
+                    <button
+                      type="button"
+                      onClick={resetCbtForm}
+                      className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Batal Edit</span>
+                    </button>
+                  )}
+                </div>
+                {editingScheduleId && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-800 font-medium">
+                    Sedang menyesuaikan jadwal ujian terpilih. Ubah tanggal, jam, kelas, atau ruang lalu klik simpan.
+                  </div>
+                )}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -4863,23 +4927,42 @@ export default function AdminPanel({
                       showErrorToast('Silakan pilih minimal 1 Kelas Target!');
                       return;
                     }
+
+                    if (editingScheduleId && onUpdateExamSchedule) {
+                      const existing = examSchedules.find((s) => s.id === editingScheduleId);
+                      onUpdateExamSchedule({
+                        ...(existing || { id: editingScheduleId }),
+                        id: editingScheduleId,
+                        subject: cbtSubject,
+                        classId: cbtClassId,
+                        date: cbtDate,
+                        time: `${cbtStartTime} - ${cbtEndTime}`,
+                        room: cbtRoom.trim() || 'Ruang CBT-01',
+                        type: cbtType,
+                        examType: cbtType,
+                        kkm: Number(cbtKkm) || 75,
+                        googleFormUrl: cbtMethod === 'gform' ? cbtGoogleFormUrl : undefined,
+                        questionBankId: cbtMethod === 'bank_soal' ? selectedBankId : undefined,
+                      });
+                      resetCbtForm();
+                      setSuccessMsg('Perubahan jadwal ujian CBT berhasil disimpan & disinkronkan!');
+                      setTimeout(() => setSuccessMsg(''), 4000);
+                      return;
+                    }
+
                     onAddExamSchedule({
                       subject: cbtSubject,
                       classId: cbtClassId,
                       date: cbtDate,
                       time: `${cbtStartTime} - ${cbtEndTime}`,
-                      room: cbtRoom,
+                      room: cbtRoom.trim() || 'Ruang CBT-01',
                       type: cbtType,
                       examType: cbtType,
                       kkm: Number(cbtKkm) || 75,
                       googleFormUrl: cbtMethod === 'gform' ? cbtGoogleFormUrl : undefined,
                       questionBankId: cbtMethod === 'bank_soal' ? selectedBankId : undefined,
                     });
-                    // Reset fields
-                    setCbtSubject('Pendidikan Agama dan Budi Pekerti');
-                    setCbtGoogleFormUrl('');
-                    setSelectedBankId('');
-                    setCbtKkm(75);
+                    resetCbtForm();
                     setSuccessMsg('Jadwal ujian CBT berhasil disimpan & disinkronkan ke siswa!');
                     setTimeout(() => setSuccessMsg(''), 4000);
                   }}
@@ -4976,8 +5059,8 @@ export default function AdminPanel({
 
                   <div>
                     <label className="block text-slate-500 font-semibold mb-1">Kelas Target (Pilih Beberapa Kelas) <span className="text-rose-500">*</span></label>
-                    <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
+                    <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
+                      <label className="flex items-center gap-1.5 cursor-pointer col-span-2 border-b border-slate-200 pb-1.5 mb-0.5">
                         <input
                           type="checkbox"
                           checked={cbtClassId === 'all'}
@@ -4988,7 +5071,7 @@ export default function AdminPanel({
                       </label>
                       {classes.map((c) => {
                         const classIds = cbtClassId === 'all' ? [] : cbtClassId.split(',').map(x => x.trim()).filter(Boolean);
-                        const isChecked = classIds.includes(c.id);
+                        const isChecked = classIds.some(id => isSameClass(id, c.id, classes));
                         return (
                           <label key={c.id} className="flex items-center gap-1.5 cursor-pointer">
                             <input
@@ -4998,7 +5081,7 @@ export default function AdminPanel({
                               onChange={() => {
                                 let newIds;
                                 if (isChecked) {
-                                  newIds = classIds.filter(id => id !== c.id);
+                                  newIds = classIds.filter(id => !isSameClass(id, c.id, classes));
                                 } else {
                                   newIds = [...classIds, c.id];
                                 }
@@ -5028,12 +5111,14 @@ export default function AdminPanel({
                       <label className="block text-slate-500 font-semibold mb-1">Tipe Ujian <span className="text-rose-500">*</span></label>
                       <select
                         value={cbtType}
-                        onChange={(e) => setCbtType(e.target.value as any)}
+                        onChange={(e) => setCbtType(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white border border-slate-200 rounded-lg transition-all outline-none"
                       >
                         <option value="UTS">UTS</option>
                         <option value="UAS">UAS</option>
                         <option value="Harian">Harian</option>
+                        <option value="Evaluasi Harian">Evaluasi Harian</option>
+                        <option value="Latihan Soal">Latihan Soal</option>
                         <option value="Simulasi">Simulasi</option>
                       </select>
                     </div>
@@ -5063,29 +5148,52 @@ export default function AdminPanel({
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-slate-600 font-medium mb-1">
-                      Nilai KKM / KKTP Target (Batas Lulus) <span className="text-rose-500">*</span>
-                    </label>
-                    <NumericInput
-                      min={0}
-                      max={100}
-                      defaultValue={75}
-                      required
-                      value={cbtKkm}
-                      onChange={(val) => setCbtKkm(val)}
-                      placeholder="Misal: 75"
-                      className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white border border-slate-200 rounded-lg transition-all outline-none font-medium text-slate-700"
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-600 font-medium mb-1">Ruangan / Server CBT</label>
+                      <input
+                        type="text"
+                        value={cbtRoom}
+                        onChange={(e) => setCbtRoom(e.target.value)}
+                        placeholder="Ruang CBT-01"
+                        className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white border border-slate-200 rounded-lg transition-all outline-none font-medium text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-600 font-medium mb-1">
+                        KKM / KKTP <span className="text-rose-500">*</span>
+                      </label>
+                      <NumericInput
+                        min={0}
+                        max={100}
+                        defaultValue={75}
+                        required
+                        value={cbtKkm}
+                        onChange={(val) => setCbtKkm(val)}
+                        placeholder="Misal: 75"
+                        className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white border border-slate-200 rounded-lg transition-all outline-none font-medium text-slate-700"
+                      />
+                    </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    className="w-full bg-purple-600 hover:bg-purple-700 text-white py-2 rounded-xl font-bold cursor-pointer transition-all shadow-sm flex items-center justify-center gap-1.5 mt-2 text-xs"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Simpan & Rilis Jadwal</span>
-                  </button>
+                  <div className="flex gap-2 mt-2">
+                    {editingScheduleId && (
+                      <button
+                        type="button"
+                        onClick={resetCbtForm}
+                        className="px-4 py-2 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer transition-all text-xs"
+                      >
+                        Batal
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className={`flex-1 ${editingScheduleId ? 'bg-amber-600 hover:bg-amber-700' : 'bg-purple-600 hover:bg-purple-700'} text-white py-2 rounded-xl font-bold cursor-pointer transition-all shadow-sm flex items-center justify-center gap-1.5 text-xs`}
+                    >
+                      {editingScheduleId ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                      <span>{editingScheduleId ? 'Simpan Perubahan Jadwal' : 'Simpan & Rilis Jadwal'}</span>
+                    </button>
+                  </div>
                 </form>
               </div>
 
@@ -5105,14 +5213,31 @@ export default function AdminPanel({
                     </div>
                   ) : (
                     examSchedules.map((schedule) => {
-                      const cls = classes.find((c) => c.id === schedule.classId);
+                      const classDisplay =
+                        schedule.classId === 'all'
+                          ? 'Semua Kelas'
+                          : schedule.classId
+                              .split(',')
+                              .map((id) => getSchoolClassName(id.trim(), classes) || id.trim())
+                              .join(', ');
+                      const isBeingEdited = editingScheduleId === schedule.id;
                       return (
-                        <div key={schedule.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 px-2 rounded-lg transition-colors text-xs">
+                        <div
+                          key={schedule.id}
+                          className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-2.5 rounded-lg transition-colors text-xs ${
+                            isBeingEdited ? 'bg-amber-50/80 ring-1 ring-amber-300' : 'hover:bg-slate-50/50'
+                          }`}
+                        >
                           <div className="space-y-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-bold text-slate-800 text-sm">{schedule.subject}</span>
-                              <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-100 font-bold uppercase border text-slate-600">{schedule.type}</span>
-                              <span className="px-1.5 py-0.5 rounded text-[9px] bg-purple-100 text-purple-800 font-bold uppercase">{cls ? cls.name : 'Semua Kelas'}</span>
+                              <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-100 font-bold uppercase border text-slate-600">{schedule.examType || schedule.type}</span>
+                              <span className="px-1.5 py-0.5 rounded text-[9px] bg-purple-100 text-purple-800 font-bold uppercase">{classDisplay}</span>
+                              {isBeingEdited && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] bg-amber-100 text-amber-800 font-bold uppercase border border-amber-200">
+                                  Sedang Diedit
+                                </span>
+                              )}
                             </div>
                             <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500">
                               <span className="flex items-center gap-1">
@@ -5140,20 +5265,58 @@ export default function AdminPanel({
                               </p>
                             ) : null}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerConfirm(
-                                'Hapus Jadwal Ujian',
-                                'Apakah Anda yakin ingin menghapus jadwal ujian ini?',
-                                () => onDeleteExamSchedule(schedule.id)
-                              );
-                            }}
-                            className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-600 px-3 py-1.5 rounded-lg border border-rose-200 transition-colors flex items-center gap-1 font-semibold shrink-0 cursor-pointer self-start sm:self-center"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                            {onUpdateExamSchedule && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const { start, end } = parseExamTimeRange(schedule.time);
+                                  setEditingScheduleId(schedule.id);
+                                  setCbtSubject(schedule.subject || 'Pendidikan Agama dan Budi Pekerti');
+                                  setCbtClassId(schedule.classId || 'all');
+                                  setCbtDate(schedule.date || '');
+                                  setCbtStartTime(start);
+                                  setCbtEndTime(end);
+                                  setCbtRoom(schedule.room || 'Ruang CBT-01');
+                                  setCbtType(schedule.examType || schedule.type || 'UTS');
+                                  setCbtKkm(schedule.kkm ?? 75);
+                                  if (schedule.googleFormUrl && !schedule.questionBankId) {
+                                    setCbtMethod('gform');
+                                    setCbtGoogleFormUrl(schedule.googleFormUrl);
+                                    setSelectedBankId('');
+                                  } else {
+                                    setCbtMethod('bank_soal');
+                                    setSelectedBankId(schedule.questionBankId || '');
+                                    setCbtGoogleFormUrl('');
+                                  }
+                                  cbtFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                                }}
+                                className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-700 px-3 py-1.5 rounded-lg border border-amber-200 transition-colors flex items-center gap-1 font-semibold cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerConfirm(
+                                  'Hapus Jadwal Ujian',
+                                  'Apakah Anda yakin ingin menghapus jadwal ujian ini?',
+                                  () => {
+                                    if (editingScheduleId === schedule.id) {
+                                      resetCbtForm();
+                                    }
+                                    onDeleteExamSchedule(schedule.id);
+                                  }
+                                );
+                              }}
+                              className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-600 px-3 py-1.5 rounded-lg border border-rose-200 transition-colors flex items-center gap-1 font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
                         </div>
                       );
                     })
@@ -5169,6 +5332,7 @@ export default function AdminPanel({
               studentSubmissions={studentSubmissions}
               examGrades={examGrades}
               examSchedules={examSchedules}
+              onResetCbtResults={onResetCbtResults}
             />
           </div>
         )}

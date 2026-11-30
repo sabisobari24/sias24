@@ -1,10 +1,23 @@
 import React, { useState, useMemo } from 'react';
 import { Student, SchoolClass, StudentExamSubmission, ExamGrade, ExamSchedule } from '../types';
-import { Download, FileSpreadsheet, Search, Filter, Printer, FileText, CheckCircle2, AlertTriangle, Sparkles } from 'lucide-react';
+import { Download, FileSpreadsheet, Search, Filter, Printer, FileText, CheckCircle2, AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
 import { downloadExcel } from '../utils/excelExport';
 import { printTablePDF } from '../utils/printHelper';
 import { downloadDocx } from '../utils/docxExport';
 import { getSchoolClassName, isSameClass } from '../utils/classUtils';
+import ConfirmModal from './ConfirmModal';
+
+export interface CbtResetTarget {
+  id: string;
+  source: 'cbt_submission' | 'exam_grade';
+  studentId: string;
+  studentName?: string;
+  subject: string;
+  date: string;
+  examScheduleId?: string;
+  linkedSubmissionId?: string;
+  linkedGradeId?: string;
+}
 
 interface CbtScoreExporterProps {
   students: Student[];
@@ -14,6 +27,7 @@ interface CbtScoreExporterProps {
   examSchedules?: ExamSchedule[];
   teacherId?: string;
   themeColor?: 'amber' | 'teal' | 'indigo';
+  onResetCbtResults?: (targets: CbtResetTarget[]) => Promise<void> | void;
 }
 
 export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
@@ -22,13 +36,28 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
   studentSubmissions = [],
   examGrades = [],
   examSchedules = [],
-  teacherId,
-  themeColor = 'amber'
+  themeColor = 'amber',
+  onResetCbtResults
 }) => {
   const [selectedClassId, setSelectedClassId] = useState<string>('all');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [exportWarning, setExportWarning] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState<boolean>(false);
+  const [confirmState, setConfirmState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmText: string;
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    confirmText: 'Ya, Reset Nilai',
+    onConfirm: () => {},
+  });
 
   // Extract unique subjects from schedules, submissions, and grades
   const availableSubjects = useMemo(() => {
@@ -36,7 +65,7 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
     examSchedules.forEach(s => s.subject && subjectsSet.add(s.subject));
     studentSubmissions.forEach(s => s.subject && subjectsSet.add(s.subject));
     examGrades.forEach(g => g.subject && subjectsSet.add(g.subject));
-    
+
     if (subjectsSet.size === 0) {
       return [
         'Pendidikan Agama dan Budi Pekerti',
@@ -54,7 +83,7 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
     return Array.from(subjectsSet).sort();
   }, [examSchedules, studentSubmissions, examGrades]);
 
-  // Unified list of CBT results
+  // Unified list of CBT results (merging student_submissions and exam_grades cleanly)
   const combinedResults = useMemo(() => {
     const results: Array<{
       id: string;
@@ -69,6 +98,9 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
       date: string;
       source: 'cbt_submission' | 'exam_grade';
       examType: string;
+      examScheduleId?: string;
+      linkedSubmissionId?: string;
+      linkedGradeId?: string;
     }> = [];
 
     // 1. Process student CBT submissions
@@ -76,8 +108,23 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
       const student = students.find((s) => s.id === sub.studentId);
       const rawClassId = sub.classId || student?.classId || '';
       const resolvedClassName = getSchoolClassName(rawClassId, classes);
-      const score = sub.score !== undefined ? sub.score : 0;
       const schedule = examSchedules.find((sch) => sch.id === sub.examScheduleId);
+
+      // Look for linked exam_grade saved alongside this submission
+      const linkedGrade = examGrades.find(
+        (g) =>
+          g.studentId === sub.studentId &&
+          (
+            (sub.examScheduleId && g.id.endsWith(`-${sub.examScheduleId}`)) ||
+            (g.subject === (sub.subject || schedule?.subject) && schedule?.date && g.date === schedule.date)
+          )
+      );
+
+      const score = linkedGrade?.score ?? (sub.score !== undefined ? sub.score : 0);
+      const dateStr =
+        schedule?.date ||
+        linkedGrade?.date ||
+        (sub.submittedAt ? sub.submittedAt.split('T')[0] : new Date().toISOString().split('T')[0]);
 
       results.push({
         id: sub.id,
@@ -88,17 +135,24 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
         className: resolvedClassName,
         subject: sub.subject || schedule?.subject || 'CBT',
         score: Math.round(score),
-        status: score >= 75 ? 'Lulus' : 'Remedial',
-        date: sub.submittedAt ? sub.submittedAt.split('T')[0] : new Date().toISOString().split('T')[0],
+        status: score >= (schedule?.kkm ?? 75) ? 'Lulus' : 'Remedial',
+        date: dateStr,
         source: 'cbt_submission',
-        examType: schedule?.examType || 'Evaluasi CBT'
+        examType: schedule?.examType || schedule?.type || 'Evaluasi CBT',
+        examScheduleId: sub.examScheduleId,
+        linkedSubmissionId: sub.id,
+        linkedGradeId: linkedGrade?.id,
       });
     });
 
-    // 2. Process exam grades (if not duplicated with submission)
+    // 2. Process standalone exam grades not already paired above
     examGrades.forEach((g) => {
-      const existing = results.find((r) => r.studentId === g.studentId && r.subject === g.subject && r.date === g.date);
-      if (!existing) {
+      const alreadyPaired = results.some(
+        (r) =>
+          r.linkedGradeId === g.id ||
+          (r.studentId === g.studentId && r.subject === g.subject && r.date === g.date)
+      );
+      if (!alreadyPaired) {
         const student = students.find((s) => s.id === g.studentId);
         const rawClassId = g.classId || student?.classId || '';
         const resolvedClassName = getSchoolClassName(rawClassId, classes);
@@ -115,7 +169,8 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
           status: g.status || (g.score >= 75 ? 'Lulus' : 'Remedial'),
           date: g.date || new Date().toISOString().split('T')[0],
           source: 'exam_grade',
-          examType: g.examType || 'Ujian CBT'
+          examType: g.examType || 'Ujian CBT',
+          linkedGradeId: g.id,
         });
       }
     });
@@ -145,6 +200,79 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
       return true;
     });
   }, [combinedResults, selectedClassId, selectedSubject, searchQuery, classes]);
+
+  const executeReset = async (targets: CbtResetTarget[], successLabel: string) => {
+    if (!onResetCbtResults || targets.length === 0) return;
+    setIsResetting(true);
+    setExportWarning(null);
+    try {
+      await onResetCbtResults(targets);
+      setActionNotice(successLabel);
+      setTimeout(() => setActionNotice(null), 5000);
+    } catch (err) {
+      console.error('Failed to reset CBT results:', err);
+      setExportWarning('Gagal menghapus/mereset nilai CBT dari database. Silakan coba kembali.');
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  const handleRequestDeleteRow = (row: (typeof filteredResults)[number]) => {
+    if (!onResetCbtResults) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'Reset / Hapus Nilai CBT Siswa',
+      message: `Apakah Anda yakin ingin menghapus nilai CBT (${row.score}/100) atas nama ${row.studentName} untuk mata pelajaran ${row.subject}? Data pengerjaan siswa juga akan direset sehingga siswa dapat mengerjakan ulang apabila jadwal ujian masih aktif.`,
+      confirmText: 'Ya, Hapus & Reset',
+      onConfirm: () => {
+        void executeReset(
+          [
+            {
+              id: row.id,
+              source: row.source,
+              studentId: row.studentId,
+              studentName: row.studentName,
+              subject: row.subject,
+              date: row.date,
+              examScheduleId: row.examScheduleId,
+              linkedSubmissionId: row.linkedSubmissionId,
+              linkedGradeId: row.linkedGradeId,
+            },
+          ],
+          `Nilai CBT ${row.studentName} (${row.subject}) berhasil dihapus & direset.`
+        );
+      },
+    });
+  };
+
+  const handleRequestBatchReset = () => {
+    if (!onResetCbtResults || filteredResults.length === 0) return;
+    const classLabel = selectedClassId === 'all' ? 'Semua Kelas' : getSchoolClassName(selectedClassId, classes);
+    const subjectLabel = selectedSubject === 'all' ? 'Semua Mata Pelajaran' : selectedSubject;
+    setConfirmState({
+      isOpen: true,
+      title: `Reset ${filteredResults.length} Nilai CBT Terfilter`,
+      message: `Anda akan menghapus dan mereset ${filteredResults.length} entri nilai & jawaban CBT untuk filter: ${classLabel} • ${subjectLabel}. Siswa terdampak dapat mengerjakan ulang CBT jika jadwal masih aktif. Tindakan ini tidak dapat dibatalkan.`,
+      confirmText: `Ya, Reset ${filteredResults.length} Nilai`,
+      onConfirm: () => {
+        const targets: CbtResetTarget[] = filteredResults.map((row) => ({
+          id: row.id,
+          source: row.source,
+          studentId: row.studentId,
+          studentName: row.studentName,
+          subject: row.subject,
+          date: row.date,
+          examScheduleId: row.examScheduleId,
+          linkedSubmissionId: row.linkedSubmissionId,
+          linkedGradeId: row.linkedGradeId,
+        }));
+        void executeReset(
+          targets,
+          `Berhasil mereset ${targets.length} data nilai & pengerjaan CBT (${classLabel} • ${subjectLabel}).`
+        );
+      },
+    });
+  };
 
   // Excel Export Handler
   const handleExportExcel = () => {
@@ -239,6 +367,16 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
 
   return (
     <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-5">
+      <ConfirmModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmText={confirmState.confirmText}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+        isDanger
+      />
+
       {exportWarning && (
         <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
@@ -250,23 +388,48 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
           </button>
         </div>
       )}
+
+      {actionNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            {actionNotice}
+          </span>
+          <button type="button" onClick={() => setActionNotice(null)} className="text-emerald-700 hover:text-emerald-900 font-bold cursor-pointer">
+            Tutup
+          </button>
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
         <div>
           <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-            <span>Download &amp; Export Nilai CBT Siswa</span>
+            <span>Download &amp; Kelola Nilai CBT Siswa</span>
             <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">
               Otomatis Real-time
             </span>
           </h3>
           <p className="text-xs text-slate-500 mt-1">
-            Nilai diambil secara otomatis dari pengerjaan CBT siswa. Filter berdasarkan Kelas &amp; Mata Pelajaran lalu unduh dalam format Word (.docx), PDF, atau Excel (.xlsx).
+            Nilai diambil otomatis dari pengerjaan CBT siswa. Anda dapat memfilter, mengunduh (Word/PDF/Excel), atau menghapus/mereset nilai CBT siswa.
           </p>
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onResetCbtResults && filteredResults.length > 0 && (
+            <button
+              type="button"
+              disabled={isResetting}
+              onClick={handleRequestBatchReset}
+              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Hapus dan reset seluruh nilai CBT sesuai filter aktif agar siswa bisa mengulang"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+              <span>Reset Terfilter ({filteredResults.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportDocx}
@@ -369,7 +532,7 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
           </div>
         ) : (
           <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-inner">
-            <table className="w-full text-left text-xs min-w-[750px]">
+            <table className="w-full text-left text-xs min-w-[780px]">
               <thead className="bg-slate-100/80 text-slate-700 font-bold border-b border-slate-200">
                 <tr>
                   <th className="p-3 w-12 text-center">No</th>
@@ -380,6 +543,7 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
                   <th className="p-3 text-center">Skor CBT</th>
                   <th className="p-3 text-center">Status KKM</th>
                   <th className="p-3 text-right">Tanggal Selesai</th>
+                  {onResetCbtResults && <th className="p-3 text-center">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -414,6 +578,20 @@ export const CbtScoreExporter: React.FC<CbtScoreExporterProps> = ({
                       )}
                     </td>
                     <td className="p-3 text-right font-medium text-slate-500">{r.date}</td>
+                    {onResetCbtResults && (
+                      <td className="p-3 text-center">
+                        <button
+                          type="button"
+                          disabled={isResetting}
+                          onClick={() => handleRequestDeleteRow(r)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          title="Hapus & Reset nilai CBT siswa ini"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Reset</span>
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

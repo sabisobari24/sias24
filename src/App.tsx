@@ -74,6 +74,7 @@ import {
   formatFirestoreErrorMessage,
   FIRESTORE_UPGRADE_URL,
   setSupabaseClientRole,
+  getDocumentById,
   queryDocumentsByField,
   queryDocumentsByFieldValues,
   getCollectionCount
@@ -177,6 +178,7 @@ import ProfileEditModal from './components/ProfileEditModal';
 import RegisterModal from './components/RegisterModal';
 import ReturnToWebConfirmModal from './components/common/ReturnToWebConfirmModal';
 import { ScrollNavigator } from './components/ScrollNavigator';
+import { CbtResetTarget } from './components/CbtScoreExporter';
 
 // Website component imports
 import WebHome from './components/website/WebHome';
@@ -1008,7 +1010,8 @@ export default function App({ initialMode }: AppProps = {}) {
         }
       }
     } else if (activeRole === 'siswa' || activeRole === 'orang_tua') {
-      if (students.length > 0) {
+      const STAFF_ROLES_CHECK = new Set(['admin', 'guru', 'wali_kelas', 'bk', 'guru_wali', 'piket', 'pelatih', 'tendik', 'pengawas']);
+      if (!STAFF_ROLES_CHECK.has(activeRole) && students.length > 0) {
         const activeId = String(activeUser.id || '').trim();
         const activeNisn = String(activeUser.nisn || '').trim();
         let freshStudent = activeId ? students.find((s) => s.id === activeId) : undefined;
@@ -1024,15 +1027,32 @@ export default function App({ initialMode }: AppProps = {}) {
             setActiveUser(mergedStudent);
             safeLocalStorageSet('siakad_active_user', JSON.stringify(mergedStudent));
           }
-        } else {
-          setActiveUser(null);
-          setActiveRole(null);
-          localStorage.removeItem('siakad_active_user');
-          localStorage.removeItem('siakad_active_role');
         }
       }
     }
   }, [teachers, students, activeRole, activeUser?.id]);
+
+  // Single-row refresh for active student/parent session (avoids downloading 1,500 student rows)
+  useEffect(() => {
+    if ((activeRole !== 'siswa' && activeRole !== 'orang_tua') || !activeUser?.id) return;
+    let cancelled = false;
+    getDocumentById<Student>('students', String(activeUser.id))
+      .then((freshStudent) => {
+        if (cancelled || !freshStudent) return;
+        const mergedStudent = {
+          ...freshStudent,
+          avatarUrl: activeUser.avatarUrl || freshStudent.avatarUrl
+        };
+        if (JSON.stringify(mergedStudent) !== JSON.stringify(activeUser)) {
+          setActiveUser(mergedStudent);
+          safeLocalStorageSet('siakad_active_user', JSON.stringify(mergedStudent));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRole, activeUser?.id]);
 
   // Form Login States
   const [loginRole, setLoginRole] = useState<UserRole>('siswa');
@@ -1041,6 +1061,7 @@ export default function App({ initialMode }: AppProps = {}) {
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
 
   // Loading indicator - Never block the initial landing page or when local cache is present
   const [isLoading, setIsLoading] = useState(() => {
@@ -1175,10 +1196,16 @@ export default function App({ initialMode }: AppProps = {}) {
         return;
       }
 
-      // 3. Match strictly by exact parentEmail in Students / Parents (no loose phone substring match)
-      const matchStudent = students.find(s =>
+      // 3. Match strictly by exact parentEmail in Students / Parents (uses indexed lookup if full roster isn't loaded)
+      let matchStudent = students.find(s =>
         Boolean(s.parentEmail) && (s.parentEmail || '').toLowerCase().trim() === googleEmail
       );
+      if (!matchStudent) {
+        const parentMatches = await queryDocumentsByField<Student>('students', 'parentEmail', googleEmail).catch(() => []);
+        matchStudent = parentMatches.find(s =>
+          Boolean(s.parentEmail) && (s.parentEmail || '').toLowerCase().trim() === googleEmail
+        );
+      }
       if (matchStudent) {
         resetLoginRateLimit();
         setActiveRole('orang_tua');
@@ -1307,33 +1334,6 @@ export default function App({ initialMode }: AppProps = {}) {
       safeLocalStorageSet('siakad_teachers', JSON.stringify(resolvedTeachers));
     }, [DEFAULT_ADMIN_ACCOUNT]);
 
-    const unsubWebContent = syncCollection<any>('web_content', (data) => {
-      const fallbackHome = INITIAL_WEB_CONTENT.find(doc => doc.id === 'home');
-      const homeDoc = data.find(doc => doc.id === 'home') || fallbackHome;
-      if (homeDoc) {
-        const clonedHome = { ...homeDoc };
-        if (Array.isArray(clonedHome.slides)) {
-          clonedHome.slides = clonedHome.slides.map((s: any) => s ? {
-            ...s,
-            title: (s.title || '').replace(/<[^>]*>/g, '').trim(),
-            desc: (s.desc || '').replace(/<[^>]*>/g, '').trim()
-          } : s);
-        }
-        if (!clonedHome.headerMotto) {
-          clonedHome.headerMotto = 'Berpacu dalam Prestasi';
-        }
-        if (clonedHome.headImage) {
-          safeLocalStorageSet('siakad_headmaster_photo', clonedHome.headImage);
-        }
-        if (clonedHome.headName) {
-          safeLocalStorageSet('siakad_headmaster_name', clonedHome.headName);
-          setHeadmasterName(clonedHome.headName);
-        }
-        setWebHomeContent(clonedHome);
-        safeLocalStorageSet('siakad_web_home_content', JSON.stringify(clonedHome));
-      }
-    }, INITIAL_WEB_CONTENT);
-
     // Active session headmaster migration
     try {
       const savedUser = localStorage.getItem('siakad_active_user');
@@ -1356,15 +1356,73 @@ export default function App({ initialMode }: AppProps = {}) {
     return () => {
       unsubHeadmaster();
       unsubTeachers();
-      unsubWebContent();
       clearTimeout(timer);
     };
   }, []);
 
-  // 1b. Students & Classes Sync (Deferred on public landing page to 0-payload HEAD count; full sync only on portal/login/register/dashboard)
+  // 1a. Web Content Sync (Full sync ONLY on public landing page or admin CMS; single home-doc fallback if uncached on /login portal)
   useEffect(() => {
-    const needsFullRoster = pageMode === 'portal' || isLoginModalOpen || isRegisterModalOpen || Boolean(activeRole);
-    if (!needsFullRoster) {
+    const applyHomeDoc = (homeDoc: any) => {
+      if (!homeDoc) return;
+      const clonedHome = { ...homeDoc };
+      if (Array.isArray(clonedHome.slides)) {
+        clonedHome.slides = clonedHome.slides.map((s: any) => s ? {
+          ...s,
+          title: (s.title || '').replace(/<[^>]*>/g, '').trim(),
+          desc: (s.desc || '').replace(/<[^>]*>/g, '').trim()
+        } : s);
+      }
+      if (!clonedHome.headerMotto) {
+        clonedHome.headerMotto = 'Berpacu dalam Prestasi';
+      }
+      if (clonedHome.headImage) {
+        safeLocalStorageSet('siakad_headmaster_photo', clonedHome.headImage);
+      }
+      if (clonedHome.headName) {
+        safeLocalStorageSet('siakad_headmaster_name', clonedHome.headName);
+        setHeadmasterName(clonedHome.headName);
+      }
+      setWebHomeContent(clonedHome);
+      safeLocalStorageSet('siakad_web_home_content', JSON.stringify(clonedHome));
+    };
+
+    const needsFullWebContent = pageMode === 'landing' || activeRole === 'admin';
+    if (needsFullWebContent) {
+      const unsubWebContent = syncCollection<any>('web_content', (data) => {
+        const fallbackHome = INITIAL_WEB_CONTENT.find(doc => doc.id === 'home');
+        const homeDoc = data.find(doc => doc.id === 'home') || fallbackHome;
+        applyHomeDoc(homeDoc);
+      }, INITIAL_WEB_CONTENT);
+      return () => {
+        unsubWebContent();
+      };
+    }
+
+    // On /login or student/parent dashboards, skip downloading heavy website slides/news unless never cached yet
+    if (!localStorage.getItem('siakad_web_home_content')) {
+      let cancelled = false;
+      getDocumentById<any>('web_content', 'home')
+        .then((doc) => {
+          if (!cancelled && doc) applyHomeDoc(doc);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [pageMode, activeRole]);
+
+  // 1b. Students & Classes Sync (1,500-user scaling: full student roster loads ONLY for Staff or Register modal;
+  //     Public landing gets 0-payload HEAD count; Student/Parent login uses single indexed lookup by NISN/Phone)
+  useEffect(() => {
+    const STAFF_ROLES_SET = new Set([
+      'admin', 'guru', 'wali_kelas', 'bk', 'guru_wali', 'piket', 'pelatih', 'tendik', 'pengawas'
+    ]);
+    const needsFullStudentRoster = isRegisterModalOpen || Boolean(activeRole && STAFF_ROLES_SET.has(activeRole));
+    const needsClasses = needsFullStudentRoster || pageMode === 'portal' || isLoginModalOpen || Boolean(activeRole);
+    const cleanups: Array<() => void> = [];
+
+    if (!needsFullStudentRoster && !needsClasses) {
       let cancelled = false;
       getCollectionCount('students')
         .then((cnt) => {
@@ -1376,21 +1434,28 @@ export default function App({ initialMode }: AppProps = {}) {
       };
     }
 
-    const unsubStudents = syncCollection<Student>('students', (data) => {
-      const { uniqueStudents } = deduplicateStudents(data);
-      setStudents(uniqueStudents);
-      setPublicStudentCount(uniqueStudents.length);
-      safeLocalStorageSet('siakad_students', JSON.stringify(uniqueStudents));
-    }, INITIAL_STUDENTS);
+    if (needsFullStudentRoster) {
+      cleanups.push(
+        syncCollection<Student>('students', (data) => {
+          const { uniqueStudents } = deduplicateStudents(data);
+          setStudents(uniqueStudents);
+          setPublicStudentCount(uniqueStudents.length);
+          safeLocalStorageSet('siakad_students', JSON.stringify(uniqueStudents));
+        }, INITIAL_STUDENTS)
+      );
+    }
 
-    const unsubClasses = syncCollection<SchoolClass>('classes', (data) => {
-      setClasses(data);
-      safeLocalStorageSet('siakad_classes', JSON.stringify(data));
-    }, INITIAL_CLASSES);
+    if (needsClasses) {
+      cleanups.push(
+        syncCollection<SchoolClass>('classes', (data) => {
+          setClasses(data);
+          safeLocalStorageSet('siakad_classes', JSON.stringify(data));
+        }, INITIAL_CLASSES)
+      );
+    }
 
     return () => {
-      unsubStudents();
-      unsubClasses();
+      cleanups.forEach((fn) => fn());
     };
   }, [pageMode, isLoginModalOpen, isRegisterModalOpen, activeRole]);
 
@@ -1620,12 +1685,18 @@ export default function App({ initialMode }: AppProps = {}) {
     }
 
     if (isAdmin || isWaliKelas || isBk || isGuruWali || isOrangTua) {
-      registerCleanup(
-        syncCollection<ParentMessage>('parent_messages', (data) => {
-          setParentMessages(data);
-          safeLocalStorageSet('siakad_parent_messages', JSON.stringify(data));
-        }, INITIAL_PARENT_MESSAGES)
-      );
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<ParentMessage>('parent_messages', 'siakad_parent_messages', setParentMessages, studentIdentityKeys)
+        );
+      } else {
+        registerCleanup(
+          syncCollection<ParentMessage>('parent_messages', (data) => {
+            setParentMessages(data);
+            safeLocalStorageSet('siakad_parent_messages', JSON.stringify(data));
+          }, INITIAL_PARENT_MESSAGES)
+        );
+      }
     }
 
     if (isAdmin || isGuru || isSiswa) {
@@ -1845,19 +1916,28 @@ export default function App({ initialMode }: AppProps = {}) {
         }, INITIAL_ECO_REWARDS)
       );
 
-      registerCleanup(
-        syncCollection<EcoWasteDeposit>('eco_deposits', (data) => {
-          setEcoDeposits(data);
-          safeLocalStorageSet('siakad_eco_deposits', JSON.stringify(data));
-        }, INITIAL_ECO_DEPOSITS)
-      );
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<EcoWasteDeposit>('eco_deposits', 'siakad_eco_deposits', setEcoDeposits, studentIdentityKeys)
+        );
+        registerCleanup(
+          loadStudentScopedCollection<EcoRedemption>('eco_redemptions', 'siakad_eco_redemptions', setEcoRedemptions, studentIdentityKeys)
+        );
+      } else {
+        registerCleanup(
+          syncCollection<EcoWasteDeposit>('eco_deposits', (data) => {
+            setEcoDeposits(data);
+            safeLocalStorageSet('siakad_eco_deposits', JSON.stringify(data));
+          }, INITIAL_ECO_DEPOSITS)
+        );
 
-      registerCleanup(
-        syncCollection<EcoRedemption>('eco_redemptions', (data) => {
-          setEcoRedemptions(data);
-          safeLocalStorageSet('siakad_eco_redemptions', JSON.stringify(data));
-        }, INITIAL_ECO_REDEMPTIONS)
-      );
+        registerCleanup(
+          syncCollection<EcoRedemption>('eco_redemptions', (data) => {
+            setEcoRedemptions(data);
+            safeLocalStorageSet('siakad_eco_redemptions', JSON.stringify(data));
+          }, INITIAL_ECO_REDEMPTIONS)
+        );
+      }
 
       registerCleanup(
         syncCollection<EcoConfig>('eco_config', (data) => {
@@ -2218,6 +2298,16 @@ export default function App({ initialMode }: AppProps = {}) {
       .catch((err) => console.error("Error deleting exam schedule:", err));
   };
 
+  const handleUpdateExamSchedule = (updatedSchedule: ExamSchedule) => {
+    setExamSchedules((prev) => {
+      const next = prev.map((item) => (item.id === updatedSchedule.id ? updatedSchedule : item));
+      safeLocalStorageSet('siakad_exam_schedules', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('exam_schedules', updatedSchedule.id, updatedSchedule)
+      .catch((err) => console.error("Error updating exam schedule:", err));
+  };
+
   const handleAddExamGrade = (grade: Omit<ExamGrade, 'id'>) => {
     const id = `eg-${Date.now()}`;
     const newGrade = { ...grade, id };
@@ -2238,6 +2328,82 @@ export default function App({ initialMode }: AppProps = {}) {
     });
     deleteDocument('exam_grades', id)
       .catch((err) => console.error("Error deleting exam grade:", err));
+  };
+
+  const handleResetCbtResults = async (targets: CbtResetTarget[]) => {
+    if (!targets || targets.length === 0) return;
+
+    const submissionIdsToDelete = new Set<string>();
+    const gradeIdsToDelete = new Set<string>();
+    const studentIdsToClear = new Set<string>();
+
+    const matchesStudent = (recStudentId?: string, recStudentName?: string, t?: CbtResetTarget) => {
+      if (!t) return false;
+      if (t.studentId && recStudentId && recStudentId === t.studentId) return true;
+      if (t.studentName && recStudentName && recStudentName.trim().toLowerCase() === t.studentName.trim().toLowerCase()) return true;
+      return false;
+    };
+
+    targets.forEach((t) => {
+      if (t.studentId) studentIdsToClear.add(t.studentId);
+      if (t.linkedSubmissionId) submissionIdsToDelete.add(t.linkedSubmissionId);
+      if (t.linkedGradeId) gradeIdsToDelete.add(t.linkedGradeId);
+      if (t.source === 'cbt_submission' && t.id) submissionIdsToDelete.add(t.id);
+      if (t.source === 'exam_grade' && t.id) gradeIdsToDelete.add(t.id);
+
+      studentSubmissions.forEach((sub) => {
+        if (!matchesStudent(sub.studentId, sub.studentName, t)) return;
+        const subDate = sub.submittedAt ? sub.submittedAt.split('T')[0] : '';
+        const scheduleMatch = t.examScheduleId && sub.examScheduleId && sub.examScheduleId === t.examScheduleId;
+        const subjectDateMatch = sub.subject === t.subject && (!t.date || !subDate || subDate === t.date);
+        if (scheduleMatch || subjectDateMatch) {
+          submissionIdsToDelete.add(sub.id);
+        }
+      });
+
+      examGrades.forEach((grade) => {
+        if (!matchesStudent(grade.studentId, grade.studentName, t)) return;
+        if (grade.subject === t.subject && (!t.date || !grade.date || grade.date === t.date)) {
+          gradeIdsToDelete.add(grade.id);
+        }
+      });
+    });
+
+    if (submissionIdsToDelete.size > 0) {
+      setStudentSubmissions((prev) => {
+        const next = prev.filter((item) => !submissionIdsToDelete.has(item.id));
+        safeLocalStorageSet('siakad_student_submissions', JSON.stringify(next));
+        return next;
+      });
+    }
+
+    if (gradeIdsToDelete.size > 0) {
+      setExamGrades((prev) => {
+        const next = prev.filter((item) => !gradeIdsToDelete.has(item.id));
+        safeLocalStorageSet('siakad_exam_grades', JSON.stringify(next));
+        return next;
+      });
+    }
+
+    studentIdsToClear.forEach((sid) => {
+      try {
+        localStorage.removeItem(`siakad_completed_exams_${sid}`);
+      } catch {
+        // Ignore storage errors
+      }
+    });
+
+    const deleteTasks: Promise<void>[] = [];
+    if (submissionIdsToDelete.size > 0) {
+      deleteTasks.push(deleteDocumentsBatch('student_submissions', Array.from(submissionIdsToDelete)));
+    }
+    if (gradeIdsToDelete.size > 0) {
+      deleteTasks.push(deleteDocumentsBatch('exam_grades', Array.from(gradeIdsToDelete)));
+    }
+
+    if (deleteTasks.length > 0) {
+      await Promise.all(deleteTasks);
+    }
   };
 
   // --- PIKET STATE HANDLERS ---
@@ -2628,7 +2794,9 @@ export default function App({ initialMode }: AppProps = {}) {
       const next = existing
         ? prev.map((i) => (i.id === normalizedStudent.id || (i.nisn && normalizedStudent.nisn && i.nisn === normalizedStudent.nisn)) ? { ...i, ...normalizedStudent } : i)
         : [...prev, normalizedStudent];
-      safeLocalStorageSet('siakad_students', JSON.stringify(next));
+      if (activeRole !== 'siswa' && activeRole !== 'orang_tua') {
+        safeLocalStorageSet('siakad_students', JSON.stringify(next));
+      }
       return next;
     });
     return saveDocument('students', normalizedStudent.id, normalizedStudent)
@@ -4435,8 +4603,9 @@ export default function App({ initialMode }: AppProps = {}) {
                                 ) : null}
 
                                 <form
-                                  onSubmit={(e) => {
+                                  onSubmit={async (e) => {
                                     e.preventDefault();
+                                    if (isSubmittingLogin) return;
                                     setLoginError('');
 
                                     // Rate limit check
@@ -4458,90 +4627,119 @@ export default function App({ initialMode }: AppProps = {}) {
                                       setLoginError('Silakan masukkan Kata Sandi Anda.');
                                       return;
                                     }
-                                    
-                                    if (loginRole === 'admin' || loginRole === 'guru' || loginRole === 'wali_kelas' || loginRole === 'bk' || loginRole === 'piket' || loginRole === 'guru_wali' || loginRole === 'pengawas') {
-                                      const match = teachers.find((t) => {
-                                        const tNip = String(t.nip || '').trim();
-                                        const isIdMatch = tNip === trimmedCode || (t.role === 'admin' && trimmedCode === 'admin');
-                                        if (!isIdMatch) return false;
 
-                                        const hasCustomPassword = Boolean(t.password && t.password.trim() !== '');
-                                        if (hasCustomPassword) {
-                                          return trimmedPassword === t.password!.trim();
-                                        }
+                                    setIsSubmittingLogin(true);
+                                    try {
+                                      if (loginRole === 'admin' || loginRole === 'guru' || loginRole === 'wali_kelas' || loginRole === 'bk' || loginRole === 'piket' || loginRole === 'guru_wali' || loginRole === 'pengawas') {
+                                        const match = teachers.find((t) => {
+                                          const tNip = String(t.nip || '').trim();
+                                          const isIdMatch = tNip === trimmedCode || (t.role === 'admin' && trimmedCode === 'admin');
+                                          if (!isIdMatch) return false;
 
-                                        const isDefaultAdmin = t.role === 'admin' && (trimmedPassword === 'admin123' || trimmedPassword === tNip);
-                                        const isDefaultTeacher = t.role !== 'admin' && (trimmedPassword === 'guru123' || trimmedPassword === tNip);
-                                        return isDefaultAdmin || isDefaultTeacher;
-                                      });
-
-                                      if (match) {
-                                        const userRoles = match.roles && match.roles.length > 0 ? match.roles : [match.role];
-                                        if (loginRole === 'pengawas' && !userRoles.includes('pengawas')) {
-                                          setLoginError('Akun ini belum memiliki hak akses sebagai Pengawas Sekolah. Silakan hubungi Admin untuk mengaktifkan akses Pengawas.');
-                                          return;
-                                        }
-                                        resetLoginRateLimit();
-                                        setAdminTabOverride(null);
-                                        let resolvedRole: UserRole = match.role || userRoles[0] || 'guru';
-                                        if (loginRole === 'guru') {
-                                          const teacherRole = userRoles.find(r => ['guru', 'wali_kelas', 'bk', 'piket', 'guru_wali'].includes(r));
-                                          resolvedRole = (teacherRole || 'guru') as UserRole;
-                                        } else {
-                                          const canAccessSelected = userRoles.includes(loginRole as any);
-                                          if (canAccessSelected) {
-                                            resolvedRole = loginRole;
+                                          const hasCustomPassword = Boolean(t.password && t.password.trim() !== '');
+                                          if (hasCustomPassword) {
+                                            return trimmedPassword === t.password!.trim();
                                           }
-                                        }
-                                        setActiveRole(resolvedRole);
-                                        setActiveUser(match);
-                                        safeLocalStorageSet('siakad_active_role', resolvedRole);
-                                        safeLocalStorageSet('siakad_active_user', JSON.stringify(match));
-                                        setLoginCode('');
-                                        setLoginPassword('');
-                                        setIsLoginModalOpen(false);
-                                      } else {
-                                        const hasRequestedAdminInDb = teachers.some(
-                                          (t) => t.nip === DEFAULT_ADMIN_ACCOUNT.nip || t.id === DEFAULT_ADMIN_ACCOUNT.id
-                                        );
-                                        if (
-                                          !hasRequestedAdminInDb &&
-                                          trimmedCode === DEFAULT_ADMIN_ACCOUNT.nip &&
-                                          trimmedPassword === DEFAULT_ADMIN_ACCOUNT.password
-                                        ) {
+
+                                          const isDefaultAdmin = t.role === 'admin' && (trimmedPassword === 'admin123' || trimmedPassword === tNip);
+                                          const isDefaultTeacher = t.role !== 'admin' && (trimmedPassword === 'guru123' || trimmedPassword === tNip);
+                                          return isDefaultAdmin || isDefaultTeacher;
+                                        });
+
+                                        if (match) {
+                                          const userRoles = match.roles && match.roles.length > 0 ? match.roles : [match.role];
+                                          if (loginRole === 'pengawas' && !userRoles.includes('pengawas')) {
+                                            setLoginError('Akun ini belum memiliki hak akses sebagai Pengawas Sekolah. Silakan hubungi Admin untuk mengaktifkan akses Pengawas.');
+                                            return;
+                                          }
                                           resetLoginRateLimit();
-                                          const targetRole =
-                                            loginRole === 'admin' || (DEFAULT_ADMIN_ACCOUNT.roles || []).includes(loginRole as any)
-                                              ? loginRole
-                                              : 'admin';
-                                          setTeachers((prev) => {
-                                            const next = [...prev, DEFAULT_ADMIN_ACCOUNT];
-                                            safeLocalStorageSet('siakad_teachers', JSON.stringify(next));
-                                            return next;
-                                          });
-                                          saveDocument('teachers', DEFAULT_ADMIN_ACCOUNT.id, DEFAULT_ADMIN_ACCOUNT).catch(() => {});
-                                          setActiveRole(targetRole);
-                                          setActiveUser(DEFAULT_ADMIN_ACCOUNT);
+                                          setAdminTabOverride(null);
+                                          let resolvedRole: UserRole = match.role || userRoles[0] || 'guru';
+                                          if (loginRole === 'guru') {
+                                            const teacherRole = userRoles.find(r => ['guru', 'wali_kelas', 'bk', 'piket', 'guru_wali'].includes(r));
+                                            resolvedRole = (teacherRole || 'guru') as UserRole;
+                                          } else {
+                                            const canAccessSelected = userRoles.includes(loginRole as any);
+                                            if (canAccessSelected) {
+                                              resolvedRole = loginRole;
+                                            }
+                                          }
+                                          setActiveRole(resolvedRole);
+                                          setActiveUser(match);
+                                          safeLocalStorageSet('siakad_active_role', resolvedRole);
+                                          safeLocalStorageSet('siakad_active_user', JSON.stringify(match));
                                           setLoginCode('');
                                           setLoginPassword('');
                                           setIsLoginModalOpen(false);
-                                        } else if (
-                                          teachers.length === 0 &&
-                                          (trimmedCode === 'admin' || trimmedCode === '199504242023211018') &&
-                                          trimmedPassword === 'sobari123'
-                                        ) {
+                                        } else {
+                                          const hasRequestedAdminInDb = teachers.some(
+                                            (t) => t.nip === DEFAULT_ADMIN_ACCOUNT.nip || t.id === DEFAULT_ADMIN_ACCOUNT.id
+                                          );
+                                          if (
+                                            !hasRequestedAdminInDb &&
+                                            trimmedCode === DEFAULT_ADMIN_ACCOUNT.nip &&
+                                            trimmedPassword === DEFAULT_ADMIN_ACCOUNT.password
+                                          ) {
+                                            resetLoginRateLimit();
+                                            const targetRole =
+                                              loginRole === 'admin' || (DEFAULT_ADMIN_ACCOUNT.roles || []).includes(loginRole as any)
+                                                ? loginRole
+                                                : 'admin';
+                                            setTeachers((prev) => {
+                                              const next = [...prev, DEFAULT_ADMIN_ACCOUNT];
+                                              safeLocalStorageSet('siakad_teachers', JSON.stringify(next));
+                                              return next;
+                                            });
+                                            saveDocument('teachers', DEFAULT_ADMIN_ACCOUNT.id, DEFAULT_ADMIN_ACCOUNT).catch(() => {});
+                                            setActiveRole(targetRole);
+                                            setActiveUser(DEFAULT_ADMIN_ACCOUNT);
+                                            setLoginCode('');
+                                            setLoginPassword('');
+                                            setIsLoginModalOpen(false);
+                                          } else if (
+                                            teachers.length === 0 &&
+                                            (trimmedCode === 'admin' || trimmedCode === '199504242023211018') &&
+                                            trimmedPassword === 'sobari123'
+                                          ) {
+                                            resetLoginRateLimit();
+                                            const sobariAdmin = {
+                                              id: 't-sobari',
+                                              name: 'Sobari, S.Pd.',
+                                              nip: '199504242023211018',
+                                              email: 'sobari@sekolah.sch.id',
+                                              role: 'admin' as const,
+                                              roles: ['admin' as const],
+                                              password: 'sobari123'
+                                            };
+                                            setActiveRole('admin');
+                                            setActiveUser(sobariAdmin);
+                                            setLoginCode('');
+                                            setLoginPassword('');
+                                            setIsLoginModalOpen(false);
+                                          } else {
+                                            const fail = recordFailedLogin(trimmedCode);
+                                            if (fail.isNowLocked) {
+                                              setLockoutSeconds(fail.remainingSeconds);
+                                              setLoginError(`Sistem Terkunci Demi Keamanan! Terdeteksi aktivitas berulang. Coba lagi dalam ${fail.remainingSeconds} detik.`);
+                                            } else {
+                                              setLoginError(`Kode Pengenal / NIP atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
+                                            }
+                                          }
+                                        }
+                                      } else if (loginRole === 'siswa') {
+                                        let candidateStudents = students.filter((s) => String(s.nisn || '').trim() === trimmedCode);
+                                        if (candidateStudents.length === 0) {
+                                          candidateStudents = await queryDocumentsByField<Student>('students', 'nisn', trimmedCode).catch(() => []);
+                                        }
+                                        const match = candidateStudents.find((s) => String(s.nisn || '').trim() === trimmedCode && (
+                                          (s.password && s.password.trim() !== '')
+                                            ? trimmedPassword === s.password.trim()
+                                            : (trimmedPassword === 'siswa123' || trimmedPassword === s.nisn)
+                                        ));
+                                        if (match) {
                                           resetLoginRateLimit();
-                                          const sobariAdmin = {
-                                            id: 't-sobari',
-                                            name: 'Sobari, S.Pd.',
-                                            nip: '199504242023211018',
-                                            email: 'sobari@sekolah.sch.id',
-                                            role: 'admin' as const,
-                                            roles: ['admin' as const],
-                                            password: 'sobari123'
-                                          };
-                                          setActiveRole('admin');
-                                          setActiveUser(sobariAdmin);
+                                          setActiveRole('siswa');
+                                          setActiveUser(match);
                                           setLoginCode('');
                                           setLoginPassword('');
                                           setIsLoginModalOpen(false);
@@ -4549,78 +4747,62 @@ export default function App({ initialMode }: AppProps = {}) {
                                           const fail = recordFailedLogin(trimmedCode);
                                           if (fail.isNowLocked) {
                                             setLockoutSeconds(fail.remainingSeconds);
-                                            setLoginError(`Sistem Terkunci Demi Keamanan! Terdeteksi aktivitas berulang. Coba lagi dalam ${fail.remainingSeconds} detik.`);
+                                            setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
                                           } else {
-                                            setLoginError(`Kode Pengenal / NIP atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
+                                            setLoginError(`NISN atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
+                                          }
+                                        }
+                                      } else if (loginRole === 'orang_tua') {
+                                        let candidateStudents = students.filter((s) => String(s.parentPhone || '').trim() === trimmedCode);
+                                        if (candidateStudents.length === 0) {
+                                          candidateStudents = await queryDocumentsByField<Student>('students', 'parentPhone', trimmedCode).catch(() => []);
+                                        }
+                                        const match = candidateStudents.find((s) => String(s.parentPhone || '').trim() === trimmedCode && (
+                                          (s.parentPassword && s.parentPassword.trim() !== '')
+                                            ? trimmedPassword === s.parentPassword.trim()
+                                            : (trimmedPassword === 'ortu123' || trimmedPassword === s.parentPhone)
+                                        ));
+                                        if (match) {
+                                          resetLoginRateLimit();
+                                          setActiveRole('orang_tua');
+                                          setActiveUser(match);
+                                          setLoginCode('');
+                                          setLoginPassword('');
+                                          setIsLoginModalOpen(false);
+                                        } else {
+                                          const fail = recordFailedLogin(trimmedCode);
+                                          if (fail.isNowLocked) {
+                                            setLockoutSeconds(fail.remainingSeconds);
+                                            setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
+                                          } else {
+                                            setLoginError(`Nomor HP Orang Tua atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
+                                          }
+                                        }
+                                      } else if (loginRole === 'pelatih') {
+                                        const match = teachers.find((t) => (t.role === 'pelatih' || t.roles?.includes('pelatih')) && t.nip === trimmedCode && (
+                                          (t.password && t.password.trim() !== '')
+                                            ? trimmedPassword === t.password.trim()
+                                            : (trimmedPassword === 'pelatih123' || trimmedPassword === t.nip)
+                                        ));
+                                        if (match) {
+                                          resetLoginRateLimit();
+                                          setActiveRole('pelatih');
+                                          setActiveUser(match);
+                                          setLoginCode('');
+                                          setLoginPassword('');
+                                          setIsLoginModalOpen(false);
+                                        } else {
+                                          const fail = recordFailedLogin(trimmedCode);
+                                          if (fail.isNowLocked) {
+                                            setLockoutSeconds(fail.remainingSeconds);
+                                            setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
+                                          } else {
+                                            setLoginError(`Nomor HP Pelatih atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
                                           }
                                         }
                                       }
-                                    } else if (loginRole === 'siswa') {
-                                      const match = students.find((s) => s.nisn === trimmedCode && (
-                                        (s.password && s.password.trim() !== '')
-                                          ? trimmedPassword === s.password.trim()
-                                          : (trimmedPassword === 'siswa123' || trimmedPassword === s.nisn)
-                                      ));
-                                      if (match) {
-                                        resetLoginRateLimit();
-                                        setActiveRole('siswa');
-                                        setActiveUser(match);
-                                        setLoginCode('');
-                                        setLoginPassword('');
-                                        setIsLoginModalOpen(false);
-                                      } else {
-                                        const fail = recordFailedLogin(trimmedCode);
-                                        if (fail.isNowLocked) {
-                                          setLockoutSeconds(fail.remainingSeconds);
-                                          setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
-                                        } else {
-                                          setLoginError(`NISN atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
-                                        }
-                                      }
-                                    } else if (loginRole === 'orang_tua') {
-                                      const match = students.find((s) => s.parentPhone === trimmedCode && (
-                                        (s.parentPassword && s.parentPassword.trim() !== '')
-                                          ? trimmedPassword === s.parentPassword.trim()
-                                          : (trimmedPassword === 'ortu123' || trimmedPassword === s.parentPhone)
-                                      ));
-                                      if (match) {
-                                        resetLoginRateLimit();
-                                        setActiveRole('orang_tua');
-                                        setActiveUser(match);
-                                        setLoginCode('');
-                                        setLoginPassword('');
-                                        setIsLoginModalOpen(false);
-                                      } else {
-                                        const fail = recordFailedLogin(trimmedCode);
-                                        if (fail.isNowLocked) {
-                                          setLockoutSeconds(fail.remainingSeconds);
-                                          setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
-                                        } else {
-                                          setLoginError(`Nomor HP Orang Tua atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
-                                        }
-                                      }
-                                    } else if (loginRole === 'pelatih') {
-                                      const match = teachers.find((t) => (t.role === 'pelatih' || t.roles?.includes('pelatih')) && t.nip === trimmedCode && (
-                                        (t.password && t.password.trim() !== '')
-                                          ? trimmedPassword === t.password.trim()
-                                          : (trimmedPassword === 'pelatih123' || trimmedPassword === t.nip)
-                                      ));
-                                      if (match) {
-                                        resetLoginRateLimit();
-                                        setActiveRole('pelatih');
-                                        setActiveUser(match);
-                                        setLoginCode('');
-                                        setLoginPassword('');
-                                        setIsLoginModalOpen(false);
-                                      } else {
-                                        const fail = recordFailedLogin(trimmedCode);
-                                        if (fail.isNowLocked) {
-                                          setLockoutSeconds(fail.remainingSeconds);
-                                          setLoginError(`Sistem Terkunci Demi Keamanan! Coba lagi dalam ${fail.remainingSeconds} detik.`);
-                                        } else {
-                                          setLoginError(`Nomor HP Pelatih atau Kata Sandi salah. (Sisa kesempatan: ${fail.attemptsLeft}x).`);
-                                        }
-                                      }
+                                    } finally {
+                                      setIsSubmittingLogin(false);
                                     }
                                   }}
                                   className="space-y-4 text-xs text-left"
@@ -4632,7 +4814,7 @@ export default function App({ initialMode }: AppProps = {}) {
                                     <input
                                       type="text"
                                       value={loginCode}
-                                      disabled={lockoutSeconds > 0}
+                                      disabled={lockoutSeconds > 0 || isSubmittingLogin}
                                       onChange={(e) => setLoginCode(e.target.value)}
                                       placeholder={
                                         loginRole === 'siswa' ? 'Masukkan 10 digit NISN' : loginRole === 'orang_tua' ? 'Masukkan Nomor HP Orang Tua' : loginRole === 'pelatih' ? 'Masukkan Nomor HP Pelatih' : loginRole === 'pengawas' ? 'Masukkan NIP / ID Pengawas' : 'Masukkan NIP Pegawai'
@@ -4658,7 +4840,7 @@ export default function App({ initialMode }: AppProps = {}) {
                                     <input
                                       type={showPassword ? 'text' : 'password'}
                                       value={loginPassword}
-                                      disabled={lockoutSeconds > 0}
+                                      disabled={lockoutSeconds > 0 || isSubmittingLogin}
                                       onChange={(e) => setLoginPassword(e.target.value)}
                                       placeholder="••••••••"
                                       className="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-600/25 focus:border-indigo-600 focus:bg-white transition-all font-mono disabled:opacity-50 disabled:bg-slate-100"
@@ -4667,11 +4849,20 @@ export default function App({ initialMode }: AppProps = {}) {
 
                                   <button
                                     type="submit"
-                                    disabled={lockoutSeconds > 0}
+                                    disabled={lockoutSeconds > 0 || isSubmittingLogin}
                                     className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-indigo-100 cursor-pointer mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
                                   >
-                                    <span>Masuk Sekarang</span>
-                                    <ArrowRight className="w-4 h-4" />
+                                    {isSubmittingLogin ? (
+                                      <>
+                                        <RefreshCw className="w-4 h-4 animate-spin" />
+                                        <span>Memverifikasi Akun...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span>Masuk Sekarang</span>
+                                        <ArrowRight className="w-4 h-4" />
+                                      </>
+                                    )}
                                   </button>
 
                                   {/* Google Official Login Option for Staff/Admin */}
@@ -5882,7 +6073,9 @@ export default function App({ initialMode }: AppProps = {}) {
                         examGrades={examGrades}
                         studentSubmissions={studentSubmissions}
                         onAddExamSchedule={handleAddExamSchedule}
+                        onUpdateExamSchedule={handleUpdateExamSchedule}
                         onDeleteExamSchedule={handleDeleteExamSchedule}
+                        onResetCbtResults={handleResetCbtResults}
                         onAddStudentsBatch={handleAddStudentsBatch}
                         onAddTeachersBatch={handleAddTeachersBatch}
                         teachingJournals={teachingJournals}
@@ -6025,7 +6218,9 @@ export default function App({ initialMode }: AppProps = {}) {
                             studentSubmissions={studentSubmissions}
                             examGrades={examGrades}
                             onAddExamSchedule={handleAddExamSchedule}
+                            onUpdateExamSchedule={handleUpdateExamSchedule}
                             onDeleteExamSchedule={handleDeleteExamSchedule}
+                            onResetCbtResults={handleResetCbtResults}
                             cbtBypassPin={cbtBypassPin}
                             onUpdateCbtBypassPin={handleUpdateCbtBypassPin}
                             onSwitchRole={setActiveRole}
@@ -6207,7 +6402,9 @@ export default function App({ initialMode }: AppProps = {}) {
                             examGrades={examGrades}
                             studentSubmissions={studentSubmissions}
                             onAddExamSchedule={handleAddExamSchedule}
+                            onUpdateExamSchedule={handleUpdateExamSchedule}
                             onDeleteExamSchedule={handleDeleteExamSchedule}
+                            onResetCbtResults={handleResetCbtResults}
                             onAddStudentsBatch={handleAddStudentsBatch}
                             onAddTeachersBatch={handleAddTeachersBatch}
                             teachingJournals={teachingJournals}
