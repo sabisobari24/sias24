@@ -51,6 +51,24 @@ export const isSupabaseConfigured = (): boolean => {
 };
 
 /**
+ * Hard timeout wrapper so stalled TCP/mobile sockets abort cleanly instead of blocking the browser pool.
+ */
+const SUPABASE_FETCH_TIMEOUT_MS = 20000;
+
+const fetchWithTimeout: typeof fetch = async (input, init) => {
+  if (init?.signal) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), SUPABASE_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+};
+
+/**
  * Supabase client instance (initialized only when a non-secret browser key is provided)
  */
 export const supabase: SupabaseClient | null = isSupabaseConfigured()
@@ -58,6 +76,9 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
       auth: {
         persistSession: true,
         autoRefreshToken: true,
+      },
+      global: {
+        fetch: fetchWithTimeout,
       },
       realtime: {
         params: {

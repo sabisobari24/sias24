@@ -74,7 +74,9 @@ import {
   formatFirestoreErrorMessage,
   FIRESTORE_UPGRADE_URL,
   setSupabaseClientRole,
-  queryDocumentsByField
+  queryDocumentsByField,
+  queryDocumentsByFieldValues,
+  getCollectionCount
 } from './lib/firebase';
 import {
   sanitizeSecurityInput,
@@ -260,7 +262,7 @@ export default function App({ initialMode }: AppProps = {}) {
       setIsQuotaExceeded(false);
       setQuotaErrorDetail('');
 
-      if (latencyVal > 2500) {
+      if (latencyVal > 3000) {
         setDbStatus('high_latency');
       } else {
         setDbStatus('online');
@@ -286,7 +288,7 @@ export default function App({ initialMode }: AppProps = {}) {
           msg.includes('Secret Key') ||
           msg.includes('sias_documents') ||
           msg.includes('RLS') ||
-          consecutiveFailuresRef.current >= 3
+          consecutiveFailuresRef.current >= 4
         ) {
           setDbStatus('offline');
           setHasSyncError(true);
@@ -857,6 +859,7 @@ export default function App({ initialMode }: AppProps = {}) {
 
   // Public website tab state
   const [publicTab, setPublicTab] = useState<'beranda' | 'akademik' | 'kesiswaan' | 'sarpras' | 'berita' | 'portal'>('beranda');
+  const [publicStudentCount, setPublicStudentCount] = useState<number | null>(null);
 
   const [adminTabOverride, setAdminTabOverride] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | null>(null);
 
@@ -1288,12 +1291,6 @@ export default function App({ initialMode }: AppProps = {}) {
       }
     }, 'Dra. Hj. Endah Purwani, M.M.');
 
-    const unsubStudents = syncCollection<Student>('students', (data) => {
-      const { uniqueStudents } = deduplicateStudents(data);
-      setStudents(uniqueStudents);
-      safeLocalStorageSet('siakad_students', JSON.stringify(uniqueStudents));
-    }, INITIAL_STUDENTS);
-
     const unsubTeachers = syncCollection<Teacher>('teachers', (data) => {
       const hasRequestedAdmin = data.some(
         (t) => t.nip === DEFAULT_ADMIN_ACCOUNT.nip || t.id === DEFAULT_ADMIN_ACCOUNT.id
@@ -1309,11 +1306,6 @@ export default function App({ initialMode }: AppProps = {}) {
       setTeachers(resolvedTeachers);
       safeLocalStorageSet('siakad_teachers', JSON.stringify(resolvedTeachers));
     }, [DEFAULT_ADMIN_ACCOUNT]);
-
-    const unsubClasses = syncCollection<SchoolClass>('classes', (data) => {
-      setClasses(data);
-      safeLocalStorageSet('siakad_classes', JSON.stringify(data));
-    }, INITIAL_CLASSES);
 
     const unsubWebContent = syncCollection<any>('web_content', (data) => {
       const fallbackHome = INITIAL_WEB_CONTENT.find(doc => doc.id === 'home');
@@ -1363,13 +1355,44 @@ export default function App({ initialMode }: AppProps = {}) {
 
     return () => {
       unsubHeadmaster();
-      unsubStudents();
       unsubTeachers();
-      unsubClasses();
       unsubWebContent();
       clearTimeout(timer);
     };
   }, []);
+
+  // 1b. Students & Classes Sync (Deferred on public landing page to 0-payload HEAD count; full sync only on portal/login/register/dashboard)
+  useEffect(() => {
+    const needsFullRoster = pageMode === 'portal' || isLoginModalOpen || isRegisterModalOpen || Boolean(activeRole);
+    if (!needsFullRoster) {
+      let cancelled = false;
+      getCollectionCount('students')
+        .then((cnt) => {
+          if (!cancelled && cnt > 0) setPublicStudentCount(cnt);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsubStudents = syncCollection<Student>('students', (data) => {
+      const { uniqueStudents } = deduplicateStudents(data);
+      setStudents(uniqueStudents);
+      setPublicStudentCount(uniqueStudents.length);
+      safeLocalStorageSet('siakad_students', JSON.stringify(uniqueStudents));
+    }, INITIAL_STUDENTS);
+
+    const unsubClasses = syncCollection<SchoolClass>('classes', (data) => {
+      setClasses(data);
+      safeLocalStorageSet('siakad_classes', JSON.stringify(data));
+    }, INITIAL_CLASSES);
+
+    return () => {
+      unsubStudents();
+      unsubClasses();
+    };
+  }, [pageMode, isLoginModalOpen, isRegisterModalOpen, activeRole]);
 
   // Keep browser tab favicon aligned with official school logo (and never mistakenly use headmaster portrait)
   useEffect(() => {
@@ -1495,6 +1518,45 @@ export default function App({ initialMode }: AppProps = {}) {
       );
     }
 
+    const studentIdentityKeys = Array.from(
+      new Set([activeUser?.id, activeUser?.nisn].map((v) => String(v || '').trim()).filter(Boolean))
+    );
+    const isScopedStudentView = (isSiswa || isOrangTua) && studentIdentityKeys.length > 0;
+    const studentIdentitySet = new Set(studentIdentityKeys);
+
+    const loadStudentScopedCollection = <T extends { id: string; studentId?: string }>(
+      colName: string,
+      cacheKey: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      filterValues: string[]
+    ) => {
+      let cancelledQuery = false;
+      const valueSet = new Set(filterValues);
+      const cachedRaw = safeLocalStorageGet(cacheKey);
+      if (cachedRaw) {
+        try {
+          const parsed = JSON.parse(cachedRaw);
+          if (Array.isArray(parsed)) {
+            setter(parsed.filter((item: any) => item && (!item.studentId || valueSet.has(String(item.studentId)))));
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      queryDocumentsByFieldValues<T>(colName, 'studentId', filterValues)
+        .then((rows) => {
+          if (cancelledQuery) return;
+          setter(rows);
+          safeLocalStorageSet(cacheKey, JSON.stringify(rows));
+        })
+        .catch((err) => {
+          console.warn(`Could not load student-scoped ${colName}:`, err);
+        });
+      return () => {
+        cancelledQuery = true;
+      };
+    };
+
     if (!isTendik && !isPengawas && !isPelatih) {
       registerCleanup(
         syncCollection<ViolationType>('violation_types', (data) => {
@@ -1503,37 +1565,58 @@ export default function App({ initialMode }: AppProps = {}) {
         }, INITIAL_VIOLATION_TYPES)
       );
 
-      registerCleanup(
-        syncCollection<StudentViolation>('violations', (data) => {
-          setViolations(data);
-          safeLocalStorageSet('siakad_violations', JSON.stringify(data));
-        }, INITIAL_VIOLATIONS)
-      );
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<StudentViolation>('violations', 'siakad_violations', setViolations, studentIdentityKeys)
+        );
+        registerCleanup(
+          loadStudentScopedCollection<Attendance>('attendance', 'siakad_attendance', setAttendance, [String(activeUser.id)])
+        );
+      } else {
+        registerCleanup(
+          syncCollection<StudentViolation>('violations', (data) => {
+            setViolations(data);
+            safeLocalStorageSet('siakad_violations', JSON.stringify(data));
+          }, INITIAL_VIOLATIONS)
+        );
 
-      registerCleanup(
-        syncCollection<Attendance>('attendance', (data) => {
-          setAttendance(data);
-          safeLocalStorageSet('siakad_attendance', JSON.stringify(data));
-        }, INITIAL_ATTENDANCE)
-      );
+        registerCleanup(
+          syncCollection<Attendance>('attendance', (data) => {
+            setAttendance(data);
+            safeLocalStorageSet('siakad_attendance', JSON.stringify(data));
+          }, INITIAL_ATTENDANCE)
+        );
+      }
     }
 
     if (isAdmin || isBk || isGuruWali || isSiswa || isOrangTua) {
-      registerCleanup(
-        syncCollection<CounselorNote>('counselor_notes', (data) => {
-          setCounselorNotes(data);
-          safeLocalStorageSet('siakad_counselor_notes', JSON.stringify(data));
-        }, INITIAL_COUNSELOR_NOTES)
-      );
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<CounselorNote>('counselor_notes', 'siakad_counselor_notes', setCounselorNotes, studentIdentityKeys)
+        );
+      } else {
+        registerCleanup(
+          syncCollection<CounselorNote>('counselor_notes', (data) => {
+            setCounselorNotes(data);
+            safeLocalStorageSet('siakad_counselor_notes', JSON.stringify(data));
+          }, INITIAL_COUNSELOR_NOTES)
+        );
+      }
     }
 
     if (isAdmin || isWaliKelas || isSiswa || isOrangTua) {
-      registerCleanup(
-        syncCollection<HomeroomNote>('homeroom_notes', (data) => {
-          setHomeroomNotes(data);
-          safeLocalStorageSet('siakad_homeroom_notes', JSON.stringify(data));
-        }, INITIAL_HOMEROOM_NOTES)
-      );
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<HomeroomNote>('homeroom_notes', 'siakad_homeroom_notes', setHomeroomNotes, studentIdentityKeys)
+        );
+      } else {
+        registerCleanup(
+          syncCollection<HomeroomNote>('homeroom_notes', (data) => {
+            setHomeroomNotes(data);
+            safeLocalStorageSet('siakad_homeroom_notes', JSON.stringify(data));
+          }, INITIAL_HOMEROOM_NOTES)
+        );
+      }
     }
 
     if (isAdmin || isWaliKelas || isBk || isGuruWali || isOrangTua) {
@@ -1553,12 +1636,32 @@ export default function App({ initialMode }: AppProps = {}) {
         }, INITIAL_EXAM_SCHEDULES)
       );
 
-      registerCleanup(
-        syncCollection<ExamGrade>('exam_grades', (data) => {
-          setExamGrades(data);
-          safeLocalStorageSet('siakad_exam_grades', JSON.stringify(data));
-        }, INITIAL_EXAM_GRADES)
-      );
+      if (isSiswa && activeUser?.id) {
+        registerCleanup(
+          loadStudentScopedCollection<ExamGrade>('exam_grades', 'siakad_exam_grades', setExamGrades, studentIdentityKeys)
+        );
+
+        const handleGradeSaved = (ev: any) => {
+          const saved = ev?.detail as ExamGrade | undefined;
+          if (!saved || !saved.id) return;
+          setExamGrades((prev) => {
+            const next = [saved, ...prev.filter((g) => g.id !== saved.id)];
+            safeLocalStorageSet('siakad_exam_grades', JSON.stringify(next));
+            return next;
+          });
+        };
+        window.addEventListener('siakad_grade_saved', handleGradeSaved);
+        registerCleanup(() => {
+          window.removeEventListener('siakad_grade_saved', handleGradeSaved);
+        });
+      } else {
+        registerCleanup(
+          syncCollection<ExamGrade>('exam_grades', (data) => {
+            setExamGrades(data);
+            safeLocalStorageSet('siakad_exam_grades', JSON.stringify(data));
+          }, INITIAL_EXAM_GRADES)
+        );
+      }
 
       if (isSiswa && activeUser?.id) {
         // High-concurrency optimization: a student only downloads their own CBT submission rows
@@ -1570,7 +1673,7 @@ export default function App({ initialMode }: AppProps = {}) {
           try {
             const parsed = JSON.parse(cachedRaw);
             if (Array.isArray(parsed)) {
-              setStudentSubmissions(parsed.filter((s: any) => s && s.studentId === studentIdKey));
+              setStudentSubmissions(parsed.filter((s: any) => s && studentIdentitySet.has(String(s.studentId))));
             }
           } catch {
             /* ignore */
@@ -1617,12 +1720,23 @@ export default function App({ initialMode }: AppProps = {}) {
         }, INITIAL_ELEARNING_MATERIALS)
       );
 
-      registerCleanup(
-        syncCollection<StudentLearningProgress>('elearning_progress', (data) => {
-          setElearningProgress(data);
-          safeLocalStorageSet('siakad_elearning_progress', JSON.stringify(data));
-        }, INITIAL_ELEARNING_PROGRESS)
-      );
+      if (isSiswa && activeUser?.id) {
+        registerCleanup(
+          loadStudentScopedCollection<StudentLearningProgress>(
+            'elearning_progress',
+            'siakad_elearning_progress',
+            setElearningProgress,
+            studentIdentityKeys
+          )
+        );
+      } else {
+        registerCleanup(
+          syncCollection<StudentLearningProgress>('elearning_progress', (data) => {
+            setElearningProgress(data);
+            safeLocalStorageSet('siakad_elearning_progress', JSON.stringify(data));
+          }, INITIAL_ELEARNING_PROGRESS)
+        );
+      }
     }
 
     if (isAdmin || isPiket) {
@@ -3919,7 +4033,7 @@ export default function App({ initialMode }: AppProps = {}) {
                           setPublicTab(tab as any);
                         }
                       }} 
-                      totalStudents={students.length} 
+                      totalStudents={publicStudentCount ?? students.length} 
                       totalTeachers={teachers.length} 
                       teachers={teachers}
                       syncedWebContent={webHomeContent}

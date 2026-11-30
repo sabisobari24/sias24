@@ -49,6 +49,8 @@ import {
   supabaseGetDocument,
   supabaseGetCollectionDocs,
   supabaseQueryByField,
+  supabaseQueryByFieldValues,
+  supabaseGetCollectionCount,
   supabaseDeleteByField,
   supabaseGetAttendanceWithFilter,
   supabasePingServer,
@@ -301,6 +303,32 @@ export async function queryDocumentsByField<T = any>(collectionPath: string, fie
     items.push({ ...(docSnap.data() as any), id: docSnap.id } as T);
   });
   return items;
+}
+
+export async function queryDocumentsByFieldValues<T = any>(collectionPath: string, field: string, values: string[]): Promise<T[]> {
+  const cleanValues = Array.from(new Set(values.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (cleanValues.length === 0) return [];
+  if (getActiveDbBackend() === 'supabase') {
+    return supabaseQueryByFieldValues<T>(collectionPath, field, cleanValues);
+  }
+  if (cleanValues.length === 1) {
+    return queryDocumentsByField<T>(collectionPath, field, cleanValues[0]);
+  }
+  const q = query(collection(db, collectionPath), where(field, 'in', cleanValues.slice(0, 10)));
+  const snap = await getDocs(q);
+  const items: T[] = [];
+  snap.forEach((docSnap) => {
+    items.push({ ...(docSnap.data() as any), id: docSnap.id } as T);
+  });
+  return items;
+}
+
+export async function getCollectionCount(collectionPath: string): Promise<number> {
+  if (getActiveDbBackend() === 'supabase') {
+    return supabaseGetCollectionCount(collectionPath);
+  }
+  const snap = await getDocs(collection(db, collectionPath));
+  return snap.size;
 }
 
 export async function deleteDocumentsByField(collectionPath: string, field: string, value: string): Promise<number> {

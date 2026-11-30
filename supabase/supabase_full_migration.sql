@@ -64,6 +64,34 @@ CREATE INDEX IF NOT EXISTS idx_sias_docs_cbt_email_exam
     ON public.sias_documents ((data->>'examId'))
     WHERE collection_name = 'cbt_email_verifications';
 
+CREATE INDEX IF NOT EXISTS idx_sias_docs_attendance_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'attendance';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_violations_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'violations';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_counselor_notes_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'counselor_notes';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_homeroom_notes_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'homeroom_notes';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_elearning_progress_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'elearning_progress';
+
+-- Tingkatkan batas timeout query untuk anon agar paginasi data besar tidak terputus (default Supabase 3s)
+DO $$
+BEGIN
+    EXECUTE 'ALTER ROLE anon SET statement_timeout = ''15s''';
+EXCEPTION
+    WHEN insufficient_privilege THEN NULL;
+END $$;
+
 -- 4. Trigger Auto-Update Timestamp updated_at
 CREATE OR REPLACE FUNCTION public.set_sias_documents_updated_at()
 RETURNS TRIGGER

@@ -49,6 +49,14 @@ export const ALL_SIAS_COLLECTIONS = [
   'cbt_email_verifications',
 ] as const;
 
+const XL_COLLECTIONS = new Set<string>([
+  'web_content',
+  'elearning_materials',
+  'pkks_evidences',
+  'question_banks',
+  'attendance',
+]);
+
 const HEAVY_COLLECTIONS = new Set<string>([
   'student_submissions',
   'elearning_materials',
@@ -57,6 +65,18 @@ const HEAVY_COLLECTIONS = new Set<string>([
   'question_banks',
   'pkks_evidences',
   'web_content',
+]);
+
+const STATIC_SWR_COLLECTIONS = new Set<string>([
+  'web_content',
+  'students',
+  'teachers',
+  'classes',
+  'settings',
+  'violation_types',
+  'eco_categories',
+  'eco_rewards',
+  'eco_config',
 ]);
 
 const STAFF_REALTIME_ROLES = new Set<string>([
@@ -233,6 +253,9 @@ function isRetryableError(err: any): boolean {
   }
   return (
     msg.includes('timeout') ||
+    msg.includes('57014') ||
+    msg.includes('canceling statement') ||
+    msg.includes('abort') ||
     msg.includes('failed to fetch') ||
     msg.includes('network') ||
     msg.includes('rate limit') ||
@@ -271,7 +294,7 @@ async function withSupabaseRetry<T>(
         // Full randomized jittered exponential backoff to avoid 1000-user thundering herd
         const baseDelay = 400 * Math.pow(2, attempt);
         const jitteredMs = Math.round(baseDelay * (0.5 + Math.random()));
-        if (attempt >= 1) {
+        if (attempt >= 2) {
           statusNotifier('high_latency');
         }
         await new Promise((r) => setTimeout(r, jitteredMs));
@@ -293,15 +316,16 @@ const inflightFetches = new Map<string, Promise<any[]>>();
 const recentLocalWrites = new Map<string, number>();
 let sharedRealtimeChannel: RealtimeChannel | null = null;
 
-// Microtask batch coalescing queue (turns 35 parallel syncCollection calls into ~3-5 batched HTTP calls)
+// Microtask batch coalescing queue (turns parallel syncCollection calls into ~3-5 batched HTTP calls)
 const pendingBatchFetches = new Map<
   string,
   { resolve: (rows: any[]) => void; reject: (err: any) => void }[]
 >();
 let batchFlushTimer: number | null = null;
 
-const IN_MEMORY_FRESH_MS = 18000;
-const LOCAL_SWR_FRESH_MS = 35000;
+const IN_MEMORY_FRESH_MS = 25000;
+const LOCAL_SWR_FRESH_MS = 45000;
+const STATIC_SWR_FRESH_MS = 120000;
 
 function markRecentLocalWrite(collectionPath: string, id: string) {
   recentLocalWrites.set(`${collectionPath}::${id}`, Date.now());
@@ -470,9 +494,8 @@ function ensureSharedRealtimeSubscription() {
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         statusNotifier('online');
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        statusNotifier('high_latency');
       }
+      // Do not mark overall REST connection high_latency on transient Realtime WS reconnects
     });
 }
 
@@ -584,13 +607,16 @@ async function fetchCollectionGroup(collectionNames: string[]): Promise<Record<s
   }
   if (!supabase || collectionNames.length === 0) return {};
 
-  const startTime = performance.now();
   const grouped = new Map<string, Map<string, any>>();
   collectionNames.forEach((name) => {
     grouped.set(name, new Map<string, any>());
   });
 
-  const pageSize = 1000;
+  // Small page sizes for heavy JSONB/base64 collections keep every Postgres query under ~400ms
+  // and safely below Supabase's default 3s anon statement_timeout.
+  const hasXl = collectionNames.some((c) => XL_COLLECTIONS.has(c));
+  const hasHeavy = collectionNames.some((c) => HEAVY_COLLECTIONS.has(c));
+  const pageSize = hasXl ? 60 : hasHeavy ? 150 : 500;
   let from = 0;
 
   while (true) {
@@ -601,11 +627,14 @@ async function fetchCollectionGroup(collectionNames: string[]): Promise<Record<s
               .from(TABLE_NAME)
               .select('collection_name, id, data')
               .eq('collection_name', collectionNames[0])
+              .order('id', { ascending: true })
               .range(from, from + pageSize - 1)
           : supabase!
               .from(TABLE_NAME)
               .select('collection_name, id, data')
               .in('collection_name', collectionNames)
+              .order('collection_name', { ascending: true })
+              .order('id', { ascending: true })
               .range(from, from + pageSize - 1);
 
       const { data, error } = await q;
@@ -636,8 +665,8 @@ async function fetchCollectionGroup(collectionNames: string[]): Promise<Record<s
     from += pageSize;
   }
 
-  const latency = Math.round(performance.now() - startTime);
-  statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
+  // Bulk transfer succeeded; mark online without overwriting ping RTT with multi-row transfer duration.
+  statusNotifier('online');
 
   const now = Date.now();
   const result: Record<string, any[]> = {};
@@ -922,14 +951,15 @@ export function supabaseSyncCollection<T extends { id: string }>(
     }
   };
 
-  // SWR Jitter: If browser already has fresh cached data (< 35s old, e.g. OAuth return or page refresh),
-  // defer remote sync with 1.2s-4.5s random jitter so 1000 simultaneous reloads spread smoothly.
+  // SWR Jitter: If browser already has fresh cached data (static/public <= 120s, dynamic <= 45s),
+  // defer remote sync with 1.5s-5.0s random jitter so 1000 simultaneous reloads/navigations spread smoothly.
   const lastLocalSyncTs = Number(safeLocalStorageGet(syncTsKey) || 0);
-  const isLocalCacheFresh = hasWarmLocalCache && lastLocalSyncTs > 0 && Date.now() - lastLocalSyncTs < LOCAL_SWR_FRESH_MS;
+  const swrWindowMs = STATIC_SWR_COLLECTIONS.has(collectionPath) ? STATIC_SWR_FRESH_MS : LOCAL_SWR_FRESH_MS;
+  const isLocalCacheFresh = hasWarmLocalCache && lastLocalSyncTs > 0 && Date.now() - lastLocalSyncTs < swrWindowMs;
   let swrTimer: number | null = null;
 
   if (isLocalCacheFresh && !collectionFetchedAt.has(collectionPath)) {
-    const jitterMs = 1200 + Math.floor(Math.random() * 3300);
+    const jitterMs = 1500 + Math.floor(Math.random() * 3500);
     swrTimer = window.setTimeout(() => {
       void performServerSync();
     }, jitterMs);
@@ -1078,7 +1108,7 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
   collectionFetchedAt.set(collectionPath, Date.now());
 
   const latency = Math.round(performance.now() - startTime);
-  statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
+  statusNotifier(latency > 4000 ? 'high_latency' : 'online', latency < 4000 ? latency : undefined);
   notifyCollectionSubscribers(collectionPath);
 }
 
@@ -1325,20 +1355,70 @@ export async function supabaseGetAttendanceWithFilter(dateFilter?: string, limit
   return { items, lastDoc: null };
 }
 
+export async function supabaseQueryByFieldValues<T = any>(
+  collectionPath: string,
+  field: string,
+  values: string[]
+): Promise<T[]> {
+  if (!supabase) return [];
+  if (!/^[a-zA-Z0-9_]+$/.test(field)) return [];
+  const cleanValues = Array.from(new Set(values.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (cleanValues.length === 0) return [];
+  if (cleanValues.length === 1) {
+    return supabaseQueryByField<T>(collectionPath, field, cleanValues[0]);
+  }
+
+  const data = await withSupabaseRetry(async () => {
+    const { data: rows, error } = await supabase!
+      .from(TABLE_NAME)
+      .select('id, data')
+      .eq('collection_name', collectionPath)
+      .in(`data->>${field}`, cleanValues);
+    if (error) throw error;
+    return rows || [];
+  });
+
+  return data.map((row: any) => ({ ...(row.data || {}), id: row.id })) as T[];
+}
+
+export async function supabaseGetCollectionCount(collectionPath: string): Promise<number> {
+  if (!supabase || isSupabaseSecretKeyConfigured()) return 0;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const { count, error } = await supabase
+      .from(TABLE_NAME)
+      .select('id', { count: 'exact', head: true })
+      .eq('collection_name', collectionPath)
+      .abortSignal(controller.signal);
+    if (error) throw error;
+    return typeof count === 'number' ? count : 0;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function supabasePingServer(): Promise<number> {
   if (isSupabaseSecretKeyConfigured()) {
     throw new Error('Forbidden use of secret API key in browser');
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+  // Bypass bulk collection queue so health ping measures true server RTT (~40-200ms) with 0 payload
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
   const startTime = performance.now();
-  await withSupabaseRetry(async () => {
-    const { error } = await supabase!
+  try {
+    const { error } = await supabase
       .from(TABLE_NAME)
-      .select('id')
-      .limit(1);
+      .select('id', { head: true })
+      .eq('collection_name', 'settings')
+      .eq('id', 'headmaster')
+      .abortSignal(controller.signal);
     if (error) throw error;
-  }, 1, 10000);
-  return Math.round(performance.now() - startTime);
+    return Math.round(performance.now() - startTime);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export async function supabaseTestReadWrite(): Promise<{ readMs: number; totalMs: number }> {

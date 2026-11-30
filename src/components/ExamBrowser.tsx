@@ -272,6 +272,9 @@ export default function ExamBrowser({ exam, studentName, studentId, onClose, cbt
         date: exam.date
       };
       await saveDocument('exam_grades', gradeId, newGrade);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('siakad_grade_saved', { detail: newGrade }));
+      }
       
       stopWarningSiren();
       setIsCompleted(true);
