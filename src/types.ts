@@ -183,6 +183,7 @@ export interface StudentExamSubmission {
 export interface ExamGrade {
   id: string;
   studentId: string;
+  studentName?: string;
   classId: string;
   subject: string;
   examType: string;

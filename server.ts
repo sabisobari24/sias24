@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import mammoth from 'mammoth';
+import { Pool } from 'pg';
 
 dotenv.config();
 
@@ -14,6 +15,156 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
+
+// ============================================================================
+// SUPABASE CONNECTION POOLER (PORT 6543 - SUPAVISOR TRANSACTION MODE)
+// ============================================================================
+const SAFE_COL_REGEX = /^[a-zA-Z0-9_-]{1,120}$/;
+const SAFE_FIELD_EXPR: Record<string, string> = {
+  studentId: "(data->>'studentId')",
+  nisn: "(data->>'nisn')",
+  nip: "(data->>'nip')",
+  email: "(data->>'email')",
+  parentPhone: "(data->>'parentPhone')",
+  parentEmail: "(data->>'parentEmail')",
+  classId: "(data->>'classId')",
+  examId: "(data->>'examId')",
+  examScheduleId: "(data->>'examScheduleId')",
+  teacherId: "(data->>'teacherId')",
+  date: "(data->>'date')",
+  nipOrNisnOrNik: "(data->>'nipOrNisnOrNik')",
+};
+
+const STATIC_CACHE_COLS = new Set([
+  'web_content',
+  'settings',
+  'classes',
+  'violation_types',
+  'eco_categories',
+  'eco_rewards',
+  'eco_config',
+  'pkks_indicators',
+]);
+
+const MEDIUM_CACHE_COLS = new Set([
+  'students',
+  'teachers',
+  'exam_schedules',
+  'bimbingan_schedules',
+  'pemberkasan_schedules',
+  'elearning_materials',
+  'question_banks',
+]);
+
+function getServerCacheTtlMs(collection: string): number {
+  if (STATIC_CACHE_COLS.has(collection)) return 30000;
+  if (MEDIUM_CACHE_COLS.has(collection)) return 12000;
+  return 4000;
+}
+
+function resolvePoolerConnection(): { url: string; port: number | null; isTransactionPooler: boolean } {
+  const raw = (
+    process.env.SUPABASE_DB_POOLER_URL ||
+    process.env.DATABASE_URL ||
+    ''
+  ).trim();
+  if (!raw || raw.includes('[PASSWORD]') || raw.includes('[PROJECT-REF]')) {
+    return { url: '', port: null, isTransactionPooler: false };
+  }
+
+  try {
+    const parsed = new URL(raw);
+    if (parsed.hostname.includes('pooler.supabase.com') && (!parsed.port || parsed.port === '5432')) {
+      parsed.port = '6543';
+    }
+    if (parsed.port === '6543' && !parsed.searchParams.has('pgbouncer')) {
+      parsed.searchParams.set('pgbouncer', 'true');
+    }
+    const portNum = parsed.port ? Number(parsed.port) : 5432;
+    return {
+      url: parsed.toString(),
+      port: portNum,
+      isTransactionPooler: portNum === 6543,
+    };
+  } catch {
+    return { url: raw, port: raw.includes(':6543') ? 6543 : null, isTransactionPooler: raw.includes(':6543') };
+  }
+}
+
+const poolerMeta = resolvePoolerConnection();
+const pgPool: Pool | null = poolerMeta.url
+  ? new Pool({
+      connectionString: poolerMeta.url,
+      max: Math.min(Math.max(Number(process.env.PG_POOL_MAX) || 20, 5), 40),
+      idleTimeoutMillis: 25000,
+      connectionTimeoutMillis: 8000,
+      statement_timeout: 15000,
+      ssl: { rejectUnauthorized: false },
+    })
+  : null;
+
+if (pgPool) {
+  pgPool.on('error', (err) => {
+    console.warn('[Supabase Pooler] Idle client notice:', err?.message || err);
+  });
+}
+
+const serverCache = new Map<string, { value: any; expiresAt: number }>();
+const serverInflight = new Map<string, Promise<any>>();
+const MAX_SERVER_CACHE_ENTRIES = 300;
+
+function getCachedValue<T>(key: string): T | null {
+  const entry = serverCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    serverCache.delete(key);
+    return null;
+  }
+  return entry.value as T;
+}
+
+function setCachedValue(key: string, value: any, ttlMs: number) {
+  if (serverCache.size >= MAX_SERVER_CACHE_ENTRIES) {
+    const firstKey = serverCache.keys().next().value;
+    if (firstKey) serverCache.delete(firstKey);
+  }
+  serverCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function invalidateCollectionCache(collection: string) {
+  const prefix = `${collection}::`;
+  for (const key of serverCache.keys()) {
+    if (key === `col::${collection}` || key.startsWith(prefix) || key.startsWith(`cnt::${collection}`) || key.startsWith(`att::`) && collection === 'attendance') {
+      serverCache.delete(key);
+    }
+  }
+}
+
+async function coalesceServerQuery<T>(
+  cacheKey: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  const cached = getCachedValue<T>(cacheKey);
+  if (cached !== null) return cached;
+
+  const inflight = serverInflight.get(cacheKey);
+  if (inflight) return inflight as Promise<T>;
+
+  const promise = fetcher()
+    .then((result) => {
+      if (ttlMs > 0) {
+        setCachedValue(cacheKey, result, ttlMs);
+      }
+      return result;
+    })
+    .finally(() => {
+      serverInflight.delete(cacheKey);
+    });
+
+  serverInflight.set(cacheKey, promise);
+  return promise;
+}
 
 type CbtQuestionType = 'pilihan_ganda' | 'pilihan_ganda_kompleks' | 'campuran' | 'essay';
 
@@ -514,6 +665,344 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
+
+  // --------------------------------------------------------------------------
+  // SUPABASE CONNECTION POOLER (PORT 6543) HIGH-CONCURRENCY API ROUTES
+  // --------------------------------------------------------------------------
+  app.get('/api/db/health', async (_req, res) => {
+    if (!pgPool) {
+      return res.json({
+        poolerConfigured: false,
+        poolerActive: false,
+        port: null,
+        mode: 'rest_https',
+      });
+    }
+    try {
+      const result = await coalesceServerQuery('health::ping', 4000, async () => {
+        const t0 = Date.now();
+        await pgPool.query('SELECT 1');
+        return { latencyMs: Date.now() - t0 };
+      });
+      return res.json({
+        poolerConfigured: true,
+        poolerActive: true,
+        port: poolerMeta.port || 6543,
+        mode: poolerMeta.isTransactionPooler ? 'transaction_pooler_6543' : 'direct_pooler',
+        latencyMs: result.latencyMs,
+      });
+    } catch (err: any) {
+      return res.status(503).json({
+        poolerConfigured: true,
+        poolerActive: false,
+        port: poolerMeta.port,
+        mode: 'rest_https',
+        error: err?.message || 'Pooler unavailable',
+      });
+    }
+  });
+
+  app.post('/api/db/collections/batch', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const rawCols = Array.isArray(req.body?.collections) ? req.body.collections : [];
+      const collections = Array.from(
+        new Set(rawCols.map((c: any) => String(c || '').trim()).filter((c: string) => SAFE_COL_REGEX.test(c)))
+      ).slice(0, 16) as string[];
+
+      if (collections.length === 0) return res.json({ grouped: {} });
+
+      const grouped: Record<string, any[]> = {};
+      const missingCols: string[] = [];
+
+      for (const col of collections) {
+        const cached = getCachedValue<any[]>(`col::${col}`);
+        if (cached !== null) {
+          grouped[col] = cached;
+        } else {
+          missingCols.push(col);
+        }
+      }
+
+      if (missingCols.length > 0) {
+        const batchKey = `batch::${missingCols.slice().sort().join(',')}`;
+        const fetchedMap = await coalesceServerQuery<Record<string, any[]>>(batchKey, 0, async () => {
+          const out: Record<string, any[]> = {};
+          missingCols.forEach((c) => {
+            out[c] = [];
+          });
+          const { rows } = await pgPool.query(
+            'SELECT collection_name, id, data FROM public.sias_documents WHERE collection_name = ANY($1::text[]) ORDER BY collection_name ASC, id ASC',
+            [missingCols]
+          );
+          for (const row of rows) {
+            const colName = row.collection_name;
+            if (!out[colName]) out[colName] = [];
+            const payload = row.data && typeof row.data === 'object' ? row.data : {};
+            out[colName].push({ ...payload, id: row.id });
+          }
+          for (const col of missingCols) {
+            setCachedValue(`col::${col}`, out[col] || [], getServerCacheTtlMs(col));
+          }
+          return out;
+        });
+
+        for (const col of missingCols) {
+          grouped[col] = fetchedMap[col] || [];
+        }
+      }
+
+      return res.json({ grouped });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Batch query failed' });
+    }
+  });
+
+  app.get('/api/db/doc/:collection/:id', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const col = String(req.params.collection || '').trim();
+      const id = String(req.params.id || '').trim();
+      if (!SAFE_COL_REGEX.test(col) || !id || id.length > 200) {
+        return res.status(400).json({ error: 'Invalid collection or id' });
+      }
+      const doc = await coalesceServerQuery(`${col}::doc::${id}`, getServerCacheTtlMs(col), async () => {
+        const { rows } = await pgPool.query(
+          'SELECT id, data FROM public.sias_documents WHERE collection_name = $1 AND id = $2 LIMIT 1',
+          [col, id]
+        );
+        if (!rows[0]) return null;
+        const payload = rows[0].data && typeof rows[0].data === 'object' ? rows[0].data : {};
+        return { ...payload, id: rows[0].id };
+      });
+      return res.json({ doc });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Document lookup failed' });
+    }
+  });
+
+  app.post('/api/db/query', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const col = String(req.body?.collection || '').trim();
+      const field = String(req.body?.field || '').trim();
+      const rawValues = Array.isArray(req.body?.values) ? req.body.values : [];
+      const values = Array.from(
+        new Set(rawValues.map((v: any) => String(v || '').trim()).filter(Boolean))
+      ).slice(0, 25) as string[];
+
+      if (!SAFE_COL_REGEX.test(col) || !/^[a-zA-Z0-9_]{1,64}$/.test(field) || values.length === 0) {
+        return res.json({ rows: [] });
+      }
+
+      const cacheKey = `${col}::q::${field}::${values.slice().sort().join('|')}`;
+      const rows = await coalesceServerQuery(cacheKey, getServerCacheTtlMs(col), async () => {
+        const indexedExpr = SAFE_FIELD_EXPR[field];
+        const sql = indexedExpr
+          ? values.length === 1
+            ? `SELECT id, data FROM public.sias_documents WHERE collection_name = $1 AND ${indexedExpr} = $2`
+            : `SELECT id, data FROM public.sias_documents WHERE collection_name = $1 AND ${indexedExpr} = ANY($2::text[])`
+          : values.length === 1
+            ? 'SELECT id, data FROM public.sias_documents WHERE collection_name = $1 AND (data->>$2) = $3'
+            : 'SELECT id, data FROM public.sias_documents WHERE collection_name = $1 AND (data->>$2) = ANY($3::text[])';
+
+        const params = indexedExpr
+          ? [col, values.length === 1 ? values[0] : values]
+          : [col, field, values.length === 1 ? values[0] : values];
+
+        const { rows: dbRows } = await pgPool.query(sql, params);
+        return dbRows.map((r: any) => ({ ...(r.data || {}), id: r.id }));
+      });
+
+      return res.json({ rows });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Query failed' });
+    }
+  });
+
+  app.get('/api/db/count/:collection', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const col = String(req.params.collection || '').trim();
+      if (!SAFE_COL_REGEX.test(col)) return res.json({ count: 0 });
+      const count = await coalesceServerQuery(`cnt::${col}`, 20000, async () => {
+        const { rows } = await pgPool.query(
+          'SELECT COUNT(*)::int AS cnt FROM public.sias_documents WHERE collection_name = $1',
+          [col]
+        );
+        return Number(rows[0]?.cnt || 0);
+      });
+      return res.json({ count });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Count failed' });
+    }
+  });
+
+  app.post('/api/db/delta', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const rawCols = Array.isArray(req.body?.collections) ? req.body.collections : [];
+      const collections = Array.from(
+        new Set(rawCols.map((c: any) => String(c || '').trim()).filter((c: string) => SAFE_COL_REGEX.test(c)))
+      ).slice(0, 20) as string[];
+      const since = String(req.body?.since || new Date(Date.now() - 60000).toISOString());
+
+      if (collections.length === 0) return res.json({ rows: [] });
+
+      const { rows } = await pgPool.query(
+        'SELECT collection_name, id, data, updated_at FROM public.sias_documents WHERE collection_name = ANY($1::text[]) AND updated_at >= $2::timestamptz ORDER BY updated_at ASC LIMIT 500',
+        [collections, since]
+      );
+      return res.json({ rows });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Delta fetch failed' });
+    }
+  });
+
+  app.post('/api/db/upsert', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const col = String(req.body?.collection || '').trim();
+      const items = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (!SAFE_COL_REGEX.test(col) || items.length === 0) {
+        return res.status(400).json({ error: 'Invalid upsert payload' });
+      }
+
+      const nowIso = new Date().toISOString();
+      const chunkSize = 250;
+      for (let i = 0; i < items.length; i += chunkSize) {
+        const chunk = items.slice(i, i + chunkSize).filter((x: any) => x && x.id && x.data);
+        if (chunk.length === 0) continue;
+        const cols: string[] = [];
+        const ids: string[] = [];
+        const payloads: string[] = [];
+        const timestamps: string[] = [];
+
+        for (const item of chunk) {
+          cols.push(col);
+          ids.push(String(item.id));
+          payloads.push(JSON.stringify(item.data));
+          timestamps.push(nowIso);
+        }
+
+        await pgPool.query(
+          `INSERT INTO public.sias_documents (collection_name, id, data, updated_at)
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::jsonb[], $4::timestamptz[])
+           ON CONFLICT (collection_name, id)
+           DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+          [cols, ids, payloads, timestamps]
+        );
+      }
+
+      invalidateCollectionCache(col);
+      return res.json({ ok: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Upsert failed' });
+    }
+  });
+
+  app.post('/api/db/delete', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const col = String(req.body?.collection || '').trim();
+      const ids = Array.isArray(req.body?.ids)
+        ? req.body.ids.map((x: any) => String(x || '').trim()).filter(Boolean)
+        : [];
+      if (!SAFE_COL_REGEX.test(col) || ids.length === 0) {
+        return res.status(400).json({ error: 'Invalid delete payload' });
+      }
+
+      const chunkSize = 250;
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        await pgPool.query(
+          'DELETE FROM public.sias_documents WHERE collection_name = $1 AND id = ANY($2::text[])',
+          [col, chunk]
+        );
+      }
+
+      invalidateCollectionCache(col);
+      return res.json({ ok: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Delete failed' });
+    }
+  });
+
+  app.post('/api/db/clear', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const rawCols = Array.isArray(req.body?.collections) ? req.body.collections : [];
+      const collections = Array.from(
+        new Set(rawCols.map((c: any) => String(c || '').trim()).filter((c: string) => SAFE_COL_REGEX.test(c)))
+      ) as string[];
+      if (collections.length === 0) return res.json({ ok: true });
+
+      await pgPool.query(
+        'DELETE FROM public.sias_documents WHERE collection_name = ANY($1::text[])',
+        [collections]
+      );
+      collections.forEach((c) => invalidateCollectionCache(c));
+      return res.json({ ok: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Clear failed' });
+    }
+  });
+
+  app.post('/api/db/attendance', async (req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const dateFilter = req.body?.dateFilter ? String(req.body.dateFilter).trim() : '';
+      const limitCount = Math.min(Math.max(Number(req.body?.limitCount) || 50, 1), 500);
+      const cacheKey = `att::${dateFilter || 'month'}::${limitCount}`;
+
+      const items = await coalesceServerQuery(cacheKey, 4000, async () => {
+        if (dateFilter) {
+          const { rows } = await pgPool.query(
+            "SELECT id, data FROM public.sias_documents WHERE collection_name = 'attendance' AND (data->>'date') = $1 LIMIT $2",
+            [dateFilter, limitCount]
+          );
+          return rows.map((r: any) => ({ ...(r.data || {}), id: r.id }));
+        }
+        const currentMonth = new Date().toISOString().substring(0, 7);
+        const { rows } = await pgPool.query(
+          "SELECT id, data FROM public.sias_documents WHERE collection_name = 'attendance' AND (data->>'date') >= $1 AND (data->>'date') <= $2 LIMIT $3",
+          [`${currentMonth}-01`, `${currentMonth}-31`, limitCount]
+        );
+        return rows.map((r: any) => ({ ...(r.data || {}), id: r.id }));
+      });
+      return res.json({ items });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Attendance fetch failed' });
+    }
+  });
+
+  app.post('/api/db/test', async (_req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const t0 = Date.now();
+      await pgPool.query(
+        "SELECT id FROM public.sias_documents WHERE collection_name = 'settings' AND id = 'headmaster' LIMIT 1"
+      );
+      const readMs = Date.now() - t0;
+
+      const testPayload = {
+        id: 'connection-test',
+        timestamp: new Date().toISOString(),
+        message: 'Tes diagnosa mandiri Supabase Pooler Port 6543 dari server',
+        test: true,
+      };
+      await pgPool.query(
+        `INSERT INTO public.sias_documents (collection_name, id, data, updated_at)
+         VALUES ('system_diagnostics', 'connection-test', $1::jsonb, TIMEZONE('utc', NOW()))
+         ON CONFLICT (collection_name, id)
+         DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+        [JSON.stringify(testPayload)]
+      );
+      return res.json({ readMs, totalMs: Date.now() - t0 });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Pooler read/write test failed' });
+    }
+  });
 
   app.post('/api/cbt/generate-questions', async (req, res) => {
     try {

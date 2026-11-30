@@ -74,6 +74,8 @@ import {
   formatFirestoreErrorMessage,
   FIRESTORE_UPGRADE_URL,
   setSupabaseClientRole,
+  setSupabaseActiveStudentKeys,
+  refreshSupabasePoolerStatus,
   getDocumentById,
   queryDocumentsByField,
   queryDocumentsByFieldValues,
@@ -254,6 +256,9 @@ export default function App({ initialMode }: AppProps = {}) {
       );
 
       await Promise.race([pingFirestoreServer(), timeoutPromise]);
+      if (getActiveDbBackend() === 'supabase') {
+        void refreshSupabasePoolerStatus().catch(() => {});
+      }
 
       const endTime = performance.now();
       const latencyVal = Math.round(endTime - startTime);
@@ -741,6 +746,7 @@ export default function App({ initialMode }: AppProps = {}) {
   useEffect(() => {
     setSupabaseClientRole(activeRole);
     if (!activeRole) {
+      setSupabaseActiveStudentKeys([]);
       clearDownloadActions();
     }
   }, [activeRole, clearDownloadActions]);
@@ -760,6 +766,17 @@ export default function App({ initialMode }: AppProps = {}) {
     }
     return null;
   });
+
+  useEffect(() => {
+    if (!activeUser) {
+      setSupabaseActiveStudentKeys([]);
+      return;
+    }
+    const keys = [activeUser.id, activeUser.nisn]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    setSupabaseActiveStudentKeys(keys);
+  }, [activeUser?.id, activeUser?.nisn]);
 
   // Page mode: 'landing' (index.html) or 'portal' (login.html)
   const [pageMode, setPageMode] = useState<'landing' | 'portal'>(() => {
@@ -1588,6 +1605,7 @@ export default function App({ initialMode }: AppProps = {}) {
     );
     const isScopedStudentView = (isSiswa || isOrangTua) && studentIdentityKeys.length > 0;
     const studentIdentitySet = new Set(studentIdentityKeys);
+    const scopedRefreshers = new Map<string, () => void>();
 
     const loadStudentScopedCollection = <T extends { id: string; studentId?: string }>(
       colName: string,
@@ -1608,17 +1626,22 @@ export default function App({ initialMode }: AppProps = {}) {
           /* ignore */
         }
       }
-      queryDocumentsByFieldValues<T>(colName, 'studentId', filterValues)
-        .then((rows) => {
-          if (cancelledQuery) return;
-          setter(rows);
-          safeLocalStorageSet(cacheKey, JSON.stringify(rows));
-        })
-        .catch((err) => {
-          console.warn(`Could not load student-scoped ${colName}:`, err);
-        });
+      const fetchScoped = () => {
+        queryDocumentsByFieldValues<T>(colName, 'studentId', filterValues)
+          .then((rows) => {
+            if (cancelledQuery) return;
+            setter(rows);
+            safeLocalStorageSet(cacheKey, JSON.stringify(rows));
+          })
+          .catch((err) => {
+            console.warn(`Could not load student-scoped ${colName}:`, err);
+          });
+      };
+      fetchScoped();
+      scopedRefreshers.set(colName, fetchScoped);
       return () => {
         cancelledQuery = true;
+        scopedRefreshers.delete(colName);
       };
     };
 
@@ -1751,15 +1774,19 @@ export default function App({ initialMode }: AppProps = {}) {
           }
         }
 
-        queryDocumentsByField<StudentExamSubmission>('student_submissions', 'studentId', studentIdKey)
-          .then((ownRows) => {
-            if (cancelledSubmissionQuery) return;
-            setStudentSubmissions(ownRows);
-            safeLocalStorageSet('siakad_student_submissions', JSON.stringify(ownRows));
-          })
-          .catch((err) => {
-            console.warn('Could not load student own CBT submissions:', err);
-          });
+        const fetchOwnSubmissions = () => {
+          queryDocumentsByField<StudentExamSubmission>('student_submissions', 'studentId', studentIdKey)
+            .then((ownRows) => {
+              if (cancelledSubmissionQuery) return;
+              setStudentSubmissions(ownRows);
+              safeLocalStorageSet('siakad_student_submissions', JSON.stringify(ownRows));
+            })
+            .catch((err) => {
+              console.warn('Could not load student own CBT submissions:', err);
+            });
+        };
+        fetchOwnSubmissions();
+        scopedRefreshers.set('student_submissions', fetchOwnSubmissions);
 
         const handleSubmissionSaved = (ev: any) => {
           const saved = ev?.detail as StudentExamSubmission | undefined;
@@ -1773,6 +1800,7 @@ export default function App({ initialMode }: AppProps = {}) {
         window.addEventListener('siakad_submission_saved', handleSubmissionSaved);
         registerCleanup(() => {
           cancelledSubmissionQuery = true;
+          scopedRefreshers.delete('student_submissions');
           window.removeEventListener('siakad_submission_saved', handleSubmissionSaved);
         });
       } else {
@@ -2020,6 +2048,20 @@ export default function App({ initialMode }: AppProps = {}) {
       };
       Object.entries(dummyCleanupMap).forEach(([col, ids]) => {
         deleteDocumentsBatch(col, ids).catch(() => {});
+      });
+    }
+
+    if (isScopedStudentView) {
+      const handleScopedRealtimeRefresh = (ev: Event) => {
+        const col = String((ev as CustomEvent)?.detail?.col || '').trim();
+        const refreshFn = scopedRefreshers.get(col);
+        if (refreshFn) {
+          refreshFn();
+        }
+      };
+      window.addEventListener('siakad_realtime_scoped_refresh', handleScopedRealtimeRefresh);
+      registerCleanup(() => {
+        window.removeEventListener('siakad_realtime_scoped_refresh', handleScopedRealtimeRefresh);
       });
     }
 

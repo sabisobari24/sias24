@@ -104,10 +104,43 @@ CREATE INDEX IF NOT EXISTS idx_sias_docs_eco_redemptions_student
     ON public.sias_documents ((data->>'studentId'))
     WHERE collection_name = 'eco_redemptions';
 
--- Tingkatkan batas timeout query untuk anon agar paginasi data besar tidak terputus (default Supabase 3s)
+CREATE INDEX IF NOT EXISTS idx_sias_docs_updated_at
+    ON public.sias_documents (updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_submissions_exam
+    ON public.sias_documents ((data->>'examScheduleId'))
+    WHERE collection_name = 'student_submissions';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_question_banks_teacher
+    ON public.sias_documents ((data->>'teacherId'))
+    WHERE collection_name = 'question_banks';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_exam_schedules_date
+    ON public.sias_documents ((data->>'date'))
+    WHERE collection_name = 'exam_schedules';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_teachers_nip
+    ON public.sias_documents ((data->>'nip'))
+    WHERE collection_name = 'teachers';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_teachers_email
+    ON public.sias_documents ((data->>'email'))
+    WHERE collection_name = 'teachers';
+
+-- Optimasi autovacuum agar tabel JSONB tetap cepat saat ribuan submit CBT bersamaan
+ALTER TABLE public.sias_documents SET (
+    autovacuum_vacuum_scale_factor = 0.05,
+    autovacuum_analyze_scale_factor = 0.02,
+    autovacuum_vacuum_cost_limit = 1000
+);
+
+-- Tingkatkan batas timeout query & lock timeout untuk anon/authenticated agar kompatibel dengan Pooler Port 6543
 DO $$
 BEGIN
     EXECUTE 'ALTER ROLE anon SET statement_timeout = ''15s''';
+    EXECUTE 'ALTER ROLE authenticated SET statement_timeout = ''15s''';
+    EXECUTE 'ALTER ROLE anon SET lock_timeout = ''5s''';
+    EXECUTE 'ALTER ROLE authenticated SET lock_timeout = ''5s''';
 EXCEPTION
     WHEN insufficient_privilege THEN NULL;
 END $$;
@@ -129,8 +162,10 @@ CREATE TRIGGER trg_sias_documents_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION public.set_sias_documents_updated_at();
 
--- 5. Aktifkan Supabase Realtime agar seluruh dashboard sinkron otomatis
-ALTER TABLE public.sias_documents REPLICA IDENTITY FULL;
+-- 5. Aktifkan Supabase Realtime Secara Efisien
+-- Gunakan REPLICA IDENTITY DEFAULT karena PRIMARY KEY (collection_name, id) sudah dikirim pada event DELETE/UPDATE
+-- tanpa menggandakan seluruh payload JSONB besar (base64/materi) di PostgreSQL WAL.
+ALTER TABLE public.sias_documents REPLICA IDENTITY DEFAULT;
 
 DO $$
 BEGIN
@@ -144,6 +179,8 @@ BEGIN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.sias_documents;
     END IF;
 END $$;
+
+ANALYZE public.sias_documents;
 
 -- 6. Row Level Security (RLS)
 -- Catatan Keamanan:

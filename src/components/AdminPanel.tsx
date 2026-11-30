@@ -26,7 +26,8 @@ import {
   saveDocument,
   formatFirestoreErrorMessage,
   getActiveDbBackend,
-  isSupabaseConfigured
+  isSupabaseConfigured,
+  getSupabasePoolerStatus
 } from '../lib/firebase';
 import { safeLocalStorageSet } from '../utils/storageHelper';
 import { compressImageFile, compressAvatarImage, convertGoogleDriveLink, getHighResMediaUrl } from '../utils/imageHelper';
@@ -3733,6 +3734,23 @@ export default function AdminPanel({
                     }`}>
                       {activeDbBackend === 'supabase' ? 'Supabase Pro (PostgreSQL)' : 'Firebase Firestore'}
                     </span>
+                    {activeDbBackend === 'supabase' && (() => {
+                      const pStatus = getSupabasePoolerStatus();
+                      return (
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          pStatus.poolerActive
+                            ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}>
+                          <Zap className="w-3 h-3" />
+                          <span>
+                            {pStatus.poolerActive
+                              ? `Pooler Port ${pStatus.port || 6543} (Transaction Mode)`
+                              : 'REST HTTPS + Broadcast Realtime'}
+                          </span>
+                        </span>
+                      );
+                    })()}
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                       dbStatus === 'online' ? 'bg-emerald-100 text-emerald-800' : dbStatus === 'high_latency' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
                     }`}>
@@ -3744,7 +3762,9 @@ export default function AdminPanel({
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {activeDbBackend === 'supabase'
-                      ? 'Seluruh entitas data kelas, siswa, pendidik, registrasi, CBT, ECo-Tiket, dan konten web tersimpan langsung di Supabase PostgreSQL secara real-time.'
+                      ? (getSupabasePoolerStatus().poolerActive
+                        ? 'Terhubung via Supabase Transaction Pooler (Port 6543) + server micro-cache & Realtime Broadcast untuk stabilitas 1.000+ user bersamaan.'
+                        : 'Mode HTTPS REST + Realtime Broadcast aktif. Untuk mengaktifkan Transaction Pooler Port 6543 server-side, set secret SUPABASE_DB_POOLER_URL di environment server.')
                       : 'Tambahkan VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY (Publishable Key) pada Environment Variables dan jalankan skrip SQL tabel public.sias_documents untuk menghubungkan ke Supabase.'}
                   </p>
                 </div>

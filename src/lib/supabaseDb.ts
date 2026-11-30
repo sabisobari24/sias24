@@ -96,7 +96,151 @@ const STUDENT_DELTA_COLLECTIONS = [
   'exam_schedules',
   'bimbingan_schedules',
   'pemberkasan_schedules',
+  'elearning_materials',
+  'student_achievements',
 ];
+
+const SCOPED_STUDENT_COLLECTIONS = new Set<string>([
+  'student_submissions',
+  'exam_grades',
+  'attendance',
+  'violations',
+  'counselor_notes',
+  'homeroom_notes',
+  'parent_messages',
+  'eco_deposits',
+  'eco_redemptions',
+  'elearning_progress',
+]);
+
+export interface SupabasePoolerStatus {
+  poolerConfigured: boolean;
+  poolerActive: boolean;
+  port: number | null;
+  mode: 'transaction_pooler_6543' | 'direct_pooler' | 'rest_https';
+  latencyMs?: number;
+  checkedAt: number;
+}
+
+const poolerState: SupabasePoolerStatus = {
+  poolerConfigured: false,
+  poolerActive: false,
+  port: null,
+  mode: 'rest_https',
+  checkedAt: 0,
+};
+
+let poolerCheckPromise: Promise<SupabasePoolerStatus> | null = null;
+const POOLER_RECHECK_MS = 60000;
+
+export function getSupabasePoolerStatus(): SupabasePoolerStatus {
+  return { ...poolerState };
+}
+
+export async function detectPoolerMode(force = false): Promise<SupabasePoolerStatus> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return getSupabasePoolerStatus();
+  }
+  const now = Date.now();
+  if (!force && poolerState.checkedAt > 0 && now - poolerState.checkedAt < POOLER_RECHECK_MS) {
+    return getSupabasePoolerStatus();
+  }
+  if (poolerCheckPromise && !force) {
+    return poolerCheckPromise;
+  }
+
+  poolerCheckPromise = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    try {
+      const resp = await fetch('/api/db/health', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Pooler API not available on host');
+      }
+      const json = await resp.json();
+      poolerState.poolerConfigured = Boolean(json?.poolerConfigured);
+      poolerState.poolerActive = Boolean(resp.ok && json?.poolerActive);
+      poolerState.port = typeof json?.port === 'number' ? json.port : null;
+      poolerState.mode = json?.mode || 'rest_https';
+      poolerState.latencyMs = typeof json?.latencyMs === 'number' ? json.latencyMs : undefined;
+      poolerState.checkedAt = Date.now();
+    } catch {
+      poolerState.poolerActive = false;
+      poolerState.mode = 'rest_https';
+      poolerState.checkedAt = Date.now();
+    } finally {
+      window.clearTimeout(timer);
+      poolerCheckPromise = null;
+    }
+    return getSupabasePoolerStatus();
+  })();
+
+  return poolerCheckPromise;
+}
+
+export async function refreshSupabasePoolerStatus(): Promise<SupabasePoolerStatus> {
+  return detectPoolerMode(true);
+}
+
+async function ensurePoolerReady(): Promise<boolean> {
+  if (poolerState.checkedAt === 0 || Date.now() - poolerState.checkedAt >= POOLER_RECHECK_MS) {
+    await detectPoolerMode(false);
+  }
+  return poolerState.poolerActive;
+}
+
+class PoolerUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PoolerUnavailableError';
+  }
+}
+
+async function callPoolerApi<T = any>(
+  path: string,
+  method: 'GET' | 'POST',
+  body?: any,
+  timeoutMs = 15000
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(path, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    if (resp.status === 404 || resp.status === 503) {
+      poolerState.poolerActive = false;
+      poolerState.mode = 'rest_https';
+      poolerState.checkedAt = Date.now();
+      throw new PoolerUnavailableError(`Pooler HTTP ${resp.status}`);
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      poolerState.poolerActive = false;
+      poolerState.mode = 'rest_https';
+      poolerState.checkedAt = Date.now();
+      throw new PoolerUnavailableError('Pooler non-JSON response');
+    }
+    const json = await resp.json();
+    if (!resp.ok) {
+      throw new Error(json?.error || `Pooler error ${resp.status}`);
+    }
+    return json as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 type StatusCallback = (status: 'online' | 'offline' | 'high_latency', latency?: number) => void;
 let statusNotifier: StatusCallback = () => {};
@@ -106,17 +250,30 @@ export function setSupabaseStatusNotifier(cb: StatusCallback) {
 }
 
 // Track active role so high-concurrency tiers (1000+ siswa/orangtua/publik) use
-// lightweight delta polling + batch reads instead of holding 1000 open Realtime WAL channels.
+// lightweight Broadcast + delta polling + Pooler batch reads instead of holding 1000 open Postgres WAL slots.
 let activeClientRole: string | null = null;
+let activeStudentKeys: string[] = [];
 let deltaPollTimer: number | null = null;
 let lastDeltaWatermarkIso: string = new Date().toISOString();
 let deltaVisibilityListenerAttached = false;
 let lastDeltaCheckMs = 0;
 
+export function setSupabaseActiveStudentKeys(keys: string[]) {
+  activeStudentKeys = Array.from(
+    new Set((keys || []).map((k) => String(k || '').trim()).filter(Boolean))
+  );
+}
+
 export function setSupabaseClientRole(role: string | null) {
   const normalized = role ? String(role).toLowerCase().trim() : null;
   if (activeClientRole === normalized) return;
   activeClientRole = normalized;
+
+  if (normalized) {
+    ensureBroadcastRealtimeSubscription();
+  } else {
+    teardownBroadcastRealtimeSubscription();
+  }
 
   if (normalized && STAFF_REALTIME_ROLES.has(normalized)) {
     stopDeltaPolling();
@@ -212,6 +369,8 @@ const MAX_CONCURRENT_REQUESTS = 3;
 const REQUEST_TIMEOUT_MS = 18000;
 let activeRequestCount = 0;
 const requestQueue: Array<() => void> = [];
+let consecutiveNetworkFailures = 0;
+let circuitOpenUntilMs = 0;
 
 async function runQueuedSupabaseOp<T>(fn: () => Promise<T>): Promise<T> {
   if (activeRequestCount >= MAX_CONCURRENT_REQUESTS) {
@@ -230,6 +389,7 @@ async function runQueuedSupabaseOp<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function isRetryableError(err: any): boolean {
+  if (err instanceof PoolerUnavailableError) return false;
   const status = Number(err?.status || err?.statusCode || 0);
   if (status === 429 || status === 502 || status === 503 || status === 504 || status === 408) {
     return true;
@@ -267,6 +427,9 @@ async function withSupabaseRetry<T>(
   maxRetries = 3,
   timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<T> {
+  if (circuitOpenUntilMs > Date.now() && typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Network offline');
+  }
   return runQueuedSupabaseOp(async () => {
     let lastError: any;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -277,11 +440,19 @@ async function withSupabaseRetry<T>(
         });
         const res = await Promise.race([operation(), timeoutPromise]);
         if (timerId !== undefined) window.clearTimeout(timerId);
+        consecutiveNetworkFailures = 0;
+        circuitOpenUntilMs = 0;
         return res;
       } catch (err) {
         if (timerId !== undefined) window.clearTimeout(timerId);
         lastError = err;
         if (attempt >= maxRetries || !isRetryableError(err)) {
+          if (isRetryableError(err)) {
+            consecutiveNetworkFailures++;
+            if (consecutiveNetworkFailures >= 5) {
+              circuitOpenUntilMs = Date.now() + 8000;
+            }
+          }
           throw err;
         }
         // Full randomized jittered exponential backoff to avoid 1000-user thundering herd
@@ -308,6 +479,9 @@ const collectionFetchedAt = new Map<string, number>();
 const inflightFetches = new Map<string, Promise<any[]>>();
 const recentLocalWrites = new Map<string, number>();
 let sharedRealtimeChannel: RealtimeChannel | null = null;
+let broadcastChannel: RealtimeChannel | null = null;
+let broadcastSubscribed = false;
+const pendingBroadcastRefreshes = new Set<string>();
 
 // Microtask batch coalescing queue (turns parallel syncCollection calls into ~3-5 batched HTTP calls)
 const pendingBatchFetches = new Map<
@@ -394,6 +568,130 @@ function notifyCollectionSubscribers(collectionPath: string) {
   }
 }
 
+function extractStudentIdsHint(docs: Array<Record<string, any> | null | undefined>): string[] {
+  const keys = new Set<string>();
+  for (const d of docs) {
+    if (!d || typeof d !== 'object') continue;
+    if (d.studentId) keys.add(String(d.studentId).trim());
+    if (d.nisn) keys.add(String(d.nisn).trim());
+  }
+  return Array.from(keys).filter(Boolean).slice(0, 20);
+}
+
+function broadcastSyncMutation(
+  col: string,
+  ids: string[],
+  action: 'upsert' | 'delete',
+  studentIds: string[] = []
+) {
+  if (!broadcastChannel || !broadcastSubscribed) return;
+  try {
+    void broadcastChannel.send({
+      type: 'broadcast',
+      event: 'sias_sync',
+      payload: {
+        col,
+        ids: ids.slice(0, 50),
+        action,
+        studentIds: studentIds.slice(0, 20),
+        ts: Date.now(),
+      },
+    });
+  } catch {
+    /* ignore non-critical broadcast send error */
+  }
+}
+
+function teardownBroadcastRealtimeSubscription() {
+  if (broadcastChannel && supabase) {
+    try {
+      supabase.removeChannel(broadcastChannel);
+    } catch {
+      /* ignore */
+    }
+  }
+  broadcastChannel = null;
+  broadcastSubscribed = false;
+}
+
+function ensureBroadcastRealtimeSubscription() {
+  if (!supabase || broadcastChannel || !activeClientRole) return;
+
+  broadcastChannel = supabase
+    .channel('sias_realtime_broadcast', {
+      config: { broadcast: { self: false } },
+    })
+    .on('broadcast', { event: 'sias_sync' }, ({ payload }) => {
+      const col = String(payload?.col || '').trim();
+      const ids: string[] = Array.isArray(payload?.ids) ? payload.ids.map(String) : [];
+      const action: 'upsert' | 'delete' = payload?.action === 'delete' ? 'delete' : 'upsert';
+      const studentIds: string[] = Array.isArray(payload?.studentIds)
+        ? payload.studentIds.map(String)
+        : [];
+      if (!col) return;
+
+      const isStaff = Boolean(activeClientRole && STAFF_REALTIME_ROLES.has(activeClientRole));
+
+      // Notify student-scoped UI listeners when a scoped collection changes (e.g. CBT reset/grade/attendance)
+      if (!isStaff && SCOPED_STUDENT_COLLECTIONS.has(col) && typeof window !== 'undefined') {
+        const activeSet = new Set(activeStudentKeys);
+        const matchesStudent =
+          studentIds.length === 0 || studentIds.some((sid) => activeSet.has(String(sid).trim()));
+        if (matchesStudent) {
+          const jitter = 200 + Math.floor(Math.random() * 550);
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('siakad_realtime_scoped_refresh', {
+                detail: { col, ids, action },
+              })
+            );
+          }, jitter);
+        }
+      }
+
+      const hasColSubscriber = collectionListeners.has(col);
+      const hasSingleSubscriber = Array.from(singleDocListeners.keys()).some((k) =>
+        k.startsWith(`${col}::`)
+      );
+      if (!hasColSubscriber && !hasSingleSubscriber) return;
+
+      if (action === 'delete') {
+        const map = collectionCache.get(col);
+        if (map && ids.length > 0) {
+          ids.forEach((docId) => {
+            map.delete(docId);
+            const singleKey = `${col}::${docId}`;
+            singleDocListeners.get(singleKey)?.forEach((cb) => cb(null));
+          });
+          notifyCollectionSubscribers(col);
+        }
+        return;
+      }
+
+      // Skip redundant refetch for Staff if postgres_changes is active and recently wrote
+      if (isStaff && ids.length > 0 && ids.every((docId) => isRecentLocalWrite(col, docId))) {
+        return;
+      }
+
+      if (pendingBroadcastRefreshes.has(col)) return;
+      pendingBroadcastRefreshes.add(col);
+      const jitterMs = 150 + Math.floor(Math.random() * 600);
+      window.setTimeout(() => {
+        pendingBroadcastRefreshes.delete(col);
+        void fetchCollectionRowsCoalesced(col, true)
+          .then(() => {
+            notifyCollectionSubscribers(col);
+          })
+          .catch(() => {
+            /* ignore background broadcast sync error */
+          });
+      }, jitterMs);
+    })
+    .subscribe((status) => {
+      broadcastSubscribed = status === 'SUBSCRIBED';
+    });
+}
+
 function teardownSharedRealtimeSubscription() {
   if (sharedRealtimeChannel && supabase) {
     try {
@@ -408,7 +706,7 @@ function teardownSharedRealtimeSubscription() {
 function ensureSharedRealtimeSubscription() {
   if (!supabase || sharedRealtimeChannel) return;
   if (!activeClientRole || !STAFF_REALTIME_ROLES.has(activeClientRole)) {
-    // Public / 1000+ Student tier uses batched reads + jittered delta polling
+    // Public / 1000+ Student tier uses Broadcast + batched Pooler reads + jittered delta polling
     return;
   }
 
@@ -455,18 +753,32 @@ function ensureSharedRealtimeSubscription() {
             if (!supabase) return;
             void (async () => {
               try {
-                const freshRow = await withSupabaseRetry(async () => {
-                  const { data, error } = await supabase!
-                    .from(TABLE_NAME)
-                    .select('id, data')
-                    .eq('collection_name', colName)
-                    .eq('id', docId)
-                    .maybeSingle();
-                  if (error) throw error;
-                  return data;
-                }, 1);
-                if (!freshRow) return;
-                const freshData = parseRowData(freshRow.data);
+                let freshData: Record<string, any> | null = null;
+                if (await ensurePoolerReady()) {
+                  try {
+                    const res = await callPoolerApi<{ doc: any }>(
+                      `/api/db/doc/${encodeURIComponent(colName)}/${encodeURIComponent(docId)}`,
+                      'GET'
+                    );
+                    if (res?.doc) freshData = res.doc;
+                  } catch {
+                    /* fall through to REST */
+                  }
+                }
+                if (!freshData) {
+                  const freshRow = await withSupabaseRetry(async () => {
+                    const { data, error } = await supabase!
+                      .from(TABLE_NAME)
+                      .select('id, data')
+                      .eq('collection_name', colName)
+                      .eq('id', docId)
+                      .maybeSingle();
+                    if (error) throw error;
+                    return data;
+                  }, 1);
+                  if (!freshRow) return;
+                  freshData = parseRowData(freshRow.data);
+                }
                 if (!freshData || Object.keys(freshData).length === 0) return;
                 if (isRecentLocalWrite(colName, docId) && map!.has(docId)) return;
                 map!.set(docId, { ...freshData, id: docId });
@@ -497,6 +809,7 @@ async function runDeltaRefreshNow(force = false) {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible' && !force) return;
   const now = Date.now();
   if (!force && now - lastDeltaCheckMs < 20000) return;
+  if (!force && circuitOpenUntilMs > now) return;
   lastDeltaCheckMs = now;
 
   try {
@@ -509,16 +822,34 @@ async function runDeltaRefreshNow(force = false) {
 
     const sinceIso = lastDeltaWatermarkIso;
     const startTime = performance.now();
-    const changedRows = await withSupabaseRetry(async () => {
-      const { data, error } = await supabase!
-        .from(TABLE_NAME)
-        .select('collection_name, id, data, updated_at')
-        .in('collection_name', activeCols)
-        .gte('updated_at', sinceIso)
-        .limit(500);
-      if (error) throw error;
-      return data || [];
-    }, 1);
+    let changedRows: any[] = [];
+
+    if (await ensurePoolerReady()) {
+      try {
+        const resp = await callPoolerApi<{ rows: any[] }>('/api/db/delta', 'POST', {
+          collections: activeCols,
+          since: sinceIso,
+        });
+        changedRows = resp?.rows || [];
+      } catch (err) {
+        if (!(err instanceof PoolerUnavailableError)) {
+          throw err;
+        }
+      }
+    }
+
+    if (changedRows.length === 0 && !poolerState.poolerActive) {
+      changedRows = await withSupabaseRetry(async () => {
+        const { data, error } = await supabase!
+          .from(TABLE_NAME)
+          .select('collection_name, id, data, updated_at')
+          .in('collection_name', activeCols)
+          .gte('updated_at', sinceIso)
+          .limit(500);
+        if (error) throw error;
+        return data || [];
+      }, 1);
+    }
 
     const latency = Math.round(performance.now() - startTime);
     statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
@@ -599,6 +930,38 @@ async function fetchCollectionGroup(collectionNames: string[]): Promise<Record<s
     throw new Error('Forbidden use of secret API key in browser');
   }
   if (!supabase || collectionNames.length === 0) return {};
+
+  // Fast-path: Server Connection Pooler (Port 6543 + single-flight micro-cache)
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ grouped: Record<string, any[]> }>(
+        '/api/db/collections/batch',
+        'POST',
+        { collections: collectionNames },
+        20000
+      );
+      const now = Date.now();
+      const result: Record<string, any[]> = {};
+      for (const colName of collectionNames) {
+        const items = Array.isArray(resp?.grouped?.[colName]) ? resp.grouped[colName] : [];
+        const colMap = new Map<string, any>();
+        for (const item of items) {
+          if (item && item.id) {
+            colMap.set(item.id, item);
+          }
+        }
+        collectionCache.set(colName, colMap);
+        collectionFetchedAt.set(colName, now);
+        result[colName] = Array.from(colMap.values());
+      }
+      statusNotifier('online');
+      return result;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Falling back to REST HTTPS for collection batch:', err);
+      }
+    }
+  }
 
   const grouped = new Map<string, Map<string, any>>();
   collectionNames.forEach((name) => {
@@ -911,16 +1274,11 @@ export function supabaseSyncCollection<T extends { id: string }>(
 
       if (serverItems.length === 0 && initialData.length > 0) {
         const initDocId = `init_${collectionPath}`;
-        const colInit = await withSupabaseRetry(async () => {
-          const { data, error } = await supabase!
-            .from(TABLE_NAME)
-            .select('id')
-            .eq('collection_name', 'settings')
-            .eq('id', initDocId)
-            .maybeSingle();
-          if (error) throw error;
-          return data;
-        });
+        let colInit: any = collectionCache.get('settings')?.get(initDocId) || null;
+        if (!colInit) {
+          const settingsRows = await fetchCollectionRowsCoalesced('settings').catch(() => []);
+          colInit = settingsRows.find((r) => r && r.id === initDocId) || null;
+        }
 
         if (!colInit) {
           const toSeed = initialData.filter((item) => item && item.id && !deletedIds.has(item.id));
@@ -1048,19 +1406,33 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
 
   if (needsRemoteLookup) {
     try {
-      const remoteRow = await withSupabaseRetry(async () => {
-        const { data: row, error } = await supabase!
-          .from(TABLE_NAME)
-          .select('data')
-          .eq('collection_name', collectionPath)
-          .eq('id', id)
-          .maybeSingle();
-        if (error) throw error;
-        return row;
-      }, 1);
-      const parsedRemote = parseRowData(remoteRow?.data);
-      if (parsedRemote) {
-        existingDoc = parsedRemote;
+      let remoteDoc: Record<string, any> | null = null;
+      if (await ensurePoolerReady()) {
+        try {
+          const resp = await callPoolerApi<{ doc: any }>(
+            `/api/db/doc/${encodeURIComponent(collectionPath)}/${encodeURIComponent(id)}`,
+            'GET'
+          );
+          if (resp?.doc) remoteDoc = resp.doc;
+        } catch {
+          /* fall back to REST */
+        }
+      }
+      if (!remoteDoc) {
+        const remoteRow = await withSupabaseRetry(async () => {
+          const { data: row, error } = await supabase!
+            .from(TABLE_NAME)
+            .select('data')
+            .eq('collection_name', collectionPath)
+            .eq('id', id)
+            .maybeSingle();
+          if (error) throw error;
+          return row;
+        }, 1);
+        remoteDoc = parseRowData(remoteRow?.data);
+      }
+      if (remoteDoc) {
+        existingDoc = remoteDoc;
       }
     } catch {
       /* proceed with available doc */
@@ -1076,20 +1448,37 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
   });
 
   const startTime = performance.now();
-  await withSupabaseRetry(async () => {
-    const { error } = await supabase!
-      .from(TABLE_NAME)
-      .upsert(
-        {
-          collection_name: collectionPath,
-          id,
-          data: cleanPayload,
-          updated_at: nowIso,
-        },
-        { onConflict: 'collection_name,id' }
-      );
-    if (error) throw error;
-  });
+  let savedViaPooler = false;
+  if (await ensurePoolerReady()) {
+    try {
+      await callPoolerApi('/api/db/upsert', 'POST', {
+        collection: collectionPath,
+        items: [{ id, data: cleanPayload }],
+      });
+      savedViaPooler = true;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Save fallback to REST:', err);
+      }
+    }
+  }
+
+  if (!savedViaPooler) {
+    await withSupabaseRetry(async () => {
+      const { error } = await supabase!
+        .from(TABLE_NAME)
+        .upsert(
+          {
+            collection_name: collectionPath,
+            id,
+            data: cleanPayload,
+            updated_at: nowIso,
+          },
+          { onConflict: 'collection_name,id' }
+        );
+      if (error) throw error;
+    });
+  }
 
   markRecentLocalWrite(collectionPath, id);
   let map = collectionCache.get(collectionPath);
@@ -1103,6 +1492,7 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
   const latency = Math.round(performance.now() - startTime);
   statusNotifier(latency > 4000 ? 'high_latency' : 'online', latency < 4000 ? latency : undefined);
   notifyCollectionSubscribers(collectionPath);
+  broadcastSyncMutation(collectionPath, [id], 'upsert', extractStudentIdsHint([cleanPayload]));
 }
 
 export async function supabaseDeleteDocument(collectionPath: string, id: string): Promise<void> {
@@ -1112,14 +1502,32 @@ export async function supabaseDeleteDocument(collectionPath: string, id: string)
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
 
-  await withSupabaseRetry(async () => {
-    const { error } = await supabase!
-      .from(TABLE_NAME)
-      .delete()
-      .eq('collection_name', collectionPath)
-      .eq('id', id);
-    if (error) throw error;
-  });
+  const existingDoc = getCachedMergedDoc(collectionPath, id);
+  let deletedViaPooler = false;
+  if (await ensurePoolerReady()) {
+    try {
+      await callPoolerApi('/api/db/delete', 'POST', {
+        collection: collectionPath,
+        ids: [id],
+      });
+      deletedViaPooler = true;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Delete fallback to REST:', err);
+      }
+    }
+  }
+
+  if (!deletedViaPooler) {
+    await withSupabaseRetry(async () => {
+      const { error } = await supabase!
+        .from(TABLE_NAME)
+        .delete()
+        .eq('collection_name', collectionPath)
+        .eq('id', id);
+      if (error) throw error;
+    });
+  }
 
   markRecentLocalWrite(collectionPath, id);
   const map = collectionCache.get(collectionPath);
@@ -1127,6 +1535,7 @@ export async function supabaseDeleteDocument(collectionPath: string, id: string)
 
   statusNotifier('online');
   notifyCollectionSubscribers(collectionPath);
+  broadcastSyncMutation(collectionPath, [id], 'delete', extractStudentIdsHint([existingDoc]));
 }
 
 export async function supabaseSaveDocumentsBatch(collectionPath: string, items: any[]): Promise<void> {
@@ -1163,15 +1572,37 @@ export async function supabaseSaveDocumentsBatch(collectionPath: string, items: 
       };
     });
 
-  const chunkSize = 250;
-  for (let i = 0; i < rowsToUpsert.length; i += chunkSize) {
-    const chunk = rowsToUpsert.slice(i, i + chunkSize);
-    await withSupabaseRetry(async () => {
-      const { error } = await supabase!
-        .from(TABLE_NAME)
-        .upsert(chunk, { onConflict: 'collection_name,id' });
-      if (error) throw error;
-    });
+  let savedViaPooler = false;
+  if (await ensurePoolerReady()) {
+    try {
+      await callPoolerApi(
+        '/api/db/upsert',
+        'POST',
+        {
+          collection: collectionPath,
+          items: stagedDocs.map((d) => ({ id: d.id, data: d.merged })),
+        },
+        25000
+      );
+      savedViaPooler = true;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Batch save fallback to REST:', err);
+      }
+    }
+  }
+
+  if (!savedViaPooler) {
+    const chunkSize = 250;
+    for (let i = 0; i < rowsToUpsert.length; i += chunkSize) {
+      const chunk = rowsToUpsert.slice(i, i + chunkSize);
+      await withSupabaseRetry(async () => {
+        const { error } = await supabase!
+          .from(TABLE_NAME)
+          .upsert(chunk, { onConflict: 'collection_name,id' });
+        if (error) throw error;
+      });
+    }
   }
 
   for (const { id, merged } of stagedDocs) {
@@ -1182,6 +1613,12 @@ export async function supabaseSaveDocumentsBatch(collectionPath: string, items: 
 
   statusNotifier('online');
   notifyCollectionSubscribers(collectionPath);
+  broadcastSyncMutation(
+    collectionPath,
+    stagedDocs.map((d) => d.id),
+    'upsert',
+    extractStudentIdsHint(stagedDocs.map((d) => d.merged))
+  );
 }
 
 export async function supabaseDeleteDocumentsBatch(collectionPath: string, ids: string[]): Promise<void> {
@@ -1194,20 +1631,39 @@ export async function supabaseDeleteDocumentsBatch(collectionPath: string, ids: 
   const validIds = ids.filter(Boolean);
   if (validIds.length === 0) return;
 
-  const chunkSize = 250;
-  for (let i = 0; i < validIds.length; i += chunkSize) {
-    const chunk = validIds.slice(i, i + chunkSize);
-    await withSupabaseRetry(async () => {
-      const { error } = await supabase!
-        .from(TABLE_NAME)
-        .delete()
-        .eq('collection_name', collectionPath)
-        .in('id', chunk);
-      if (error) throw error;
-    });
+  const map = collectionCache.get(collectionPath);
+  const existingDocs = validIds.map((id) => map?.get(id)).filter(Boolean);
+
+  let deletedViaPooler = false;
+  if (await ensurePoolerReady()) {
+    try {
+      await callPoolerApi('/api/db/delete', 'POST', {
+        collection: collectionPath,
+        ids: validIds,
+      });
+      deletedViaPooler = true;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Batch delete fallback to REST:', err);
+      }
+    }
   }
 
-  const map = collectionCache.get(collectionPath);
+  if (!deletedViaPooler) {
+    const chunkSize = 250;
+    for (let i = 0; i < validIds.length; i += chunkSize) {
+      const chunk = validIds.slice(i, i + chunkSize);
+      await withSupabaseRetry(async () => {
+        const { error } = await supabase!
+          .from(TABLE_NAME)
+          .delete()
+          .eq('collection_name', collectionPath)
+          .in('id', chunk);
+        if (error) throw error;
+      });
+    }
+  }
+
   if (map) {
     validIds.forEach((id) => {
       markRecentLocalWrite(collectionPath, id);
@@ -1217,6 +1673,12 @@ export async function supabaseDeleteDocumentsBatch(collectionPath: string, ids: 
 
   statusNotifier('online');
   notifyCollectionSubscribers(collectionPath);
+  broadcastSyncMutation(
+    collectionPath,
+    validIds,
+    'delete',
+    extractStudentIdsHint(existingDocs)
+  );
 }
 
 export async function supabaseSyncCollectionWithArray(collectionPath: string, data: any[]): Promise<void> {
@@ -1236,22 +1698,32 @@ export async function supabaseSyncCollectionWithArray(collectionPath: string, da
 export async function supabaseClearAllCollections(collectionsToClear: string[]): Promise<void> {
   if (!supabase) return;
 
+  if (await ensurePoolerReady()) {
+    try {
+      await callPoolerApi('/api/db/clear', 'POST', { collections: collectionsToClear });
+    } catch {
+      /* fallback per collection */
+    }
+  }
+
   for (const col of collectionsToClear) {
     collectionCache.set(col, new Map());
     collectionFetchedAt.delete(col);
     safeLocalStorageSet(`siakad_${col}`, JSON.stringify([]));
     safeLocalStorageSet(`siakad_col_initialized_${col}`, 'true');
 
-    try {
-      await withSupabaseRetry(async () => {
-        const { error } = await supabase!
-          .from(TABLE_NAME)
-          .delete()
-          .eq('collection_name', col);
-        if (error) throw error;
-      });
-    } catch (error) {
-      console.warn(`[Supabase] Error clearing ${col}:`, formatSupabaseErrorMessage(error));
+    if (!poolerState.poolerActive) {
+      try {
+        await withSupabaseRetry(async () => {
+          const { error } = await supabase!
+            .from(TABLE_NAME)
+            .delete()
+            .eq('collection_name', col);
+          if (error) throw error;
+        });
+      } catch (error) {
+        console.warn(`[Supabase] Error clearing ${col}:`, formatSupabaseErrorMessage(error));
+      }
     }
 
     await supabaseSaveDocument('settings', `init_${col}`, {
@@ -1260,6 +1732,7 @@ export async function supabaseClearAllCollections(collectionsToClear: string[]):
       clearedAt: new Date().toISOString(),
     }).catch(() => {});
     notifyCollectionSubscribers(col);
+    broadcastSyncMutation(col, [], 'delete', []);
   }
 
   await supabaseSaveDocument('settings', 'headmaster', {
@@ -1270,6 +1743,21 @@ export async function supabaseClearAllCollections(collectionsToClear: string[]):
 
 export async function supabaseGetDocument<T = any>(collectionPath: string, id: string): Promise<T | null> {
   if (!supabase || !id) return null;
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ doc: T | null }>(
+        `/api/db/doc/${encodeURIComponent(collectionPath)}/${encodeURIComponent(id)}`,
+        'GET'
+      );
+      return resp?.doc ?? null;
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Get doc fallback to REST:', err);
+      }
+    }
+  }
+
   const data = await withSupabaseRetry(async () => {
     const { data: row, error } = await supabase!
       .from(TABLE_NAME)
@@ -1296,6 +1784,21 @@ export async function supabaseQueryByField<T = any>(
 ): Promise<T[]> {
   if (!supabase) return [];
   if (!/^[a-zA-Z0-9_]+$/.test(field)) return [];
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ rows: T[] }>('/api/db/query', 'POST', {
+        collection: collectionPath,
+        field,
+        values: [value],
+      });
+      return Array.isArray(resp?.rows) ? resp.rows : [];
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Field query fallback to REST:', err);
+      }
+    }
+  }
 
   const data = await withSupabaseRetry(async () => {
     const { data: rows, error } = await supabase!
@@ -1326,6 +1829,21 @@ export async function supabaseDeleteByField(
 
 export async function supabaseGetAttendanceWithFilter(dateFilter?: string, limitCount: number = 50) {
   if (!supabase) return { items: [], lastDoc: null };
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ items: any[] }>('/api/db/attendance', 'POST', {
+        dateFilter,
+        limitCount,
+      });
+      return { items: Array.isArray(resp?.items) ? resp.items : [], lastDoc: null };
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Attendance query fallback to REST:', err);
+      }
+    }
+  }
+
   const data = await withSupabaseRetry(async () => {
     let q = supabase!
       .from(TABLE_NAME)
@@ -1357,6 +1875,22 @@ export async function supabaseQueryByFieldValues<T = any>(
   if (!/^[a-zA-Z0-9_]+$/.test(field)) return [];
   const cleanValues = Array.from(new Set(values.map((v) => String(v || '').trim()).filter(Boolean)));
   if (cleanValues.length === 0) return [];
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ rows: T[] }>('/api/db/query', 'POST', {
+        collection: collectionPath,
+        field,
+        values: cleanValues,
+      });
+      return Array.isArray(resp?.rows) ? resp.rows : [];
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Multi-value query fallback to REST:', err);
+      }
+    }
+  }
+
   if (cleanValues.length === 1) {
     return supabaseQueryByField<T>(collectionPath, field, cleanValues[0]);
   }
@@ -1376,6 +1910,19 @@ export async function supabaseQueryByFieldValues<T = any>(
 
 export async function supabaseGetCollectionCount(collectionPath: string): Promise<number> {
   if (!supabase || isSupabaseSecretKeyConfigured()) return 0;
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ count: number }>(
+        `/api/db/count/${encodeURIComponent(collectionPath)}`,
+        'GET'
+      );
+      if (typeof resp?.count === 'number') return resp.count;
+    } catch {
+      /* fallback to REST */
+    }
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 8000);
   try {
@@ -1396,6 +1943,20 @@ export async function supabasePingServer(): Promise<number> {
     throw new Error('Forbidden use of secret API key in browser');
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+
+  const status = await detectPoolerMode(false);
+  if (status.poolerActive) {
+    try {
+      const t0 = performance.now();
+      const health = await callPoolerApi<SupabasePoolerStatus>('/api/db/health', 'GET', undefined, 6000);
+      if (health?.poolerActive) {
+        return typeof health.latencyMs === 'number' ? health.latencyMs : Math.round(performance.now() - t0);
+      }
+    } catch {
+      /* fallback to REST ping */
+    }
+  }
+
   // Bypass bulk collection queue so health ping measures true server RTT (~40-200ms) with 0 payload
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 8000);
@@ -1419,6 +1980,21 @@ export async function supabaseTestReadWrite(): Promise<{ readMs: number; totalMs
     throw new Error('Forbidden use of secret API key in browser');
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+
+  const status = await detectPoolerMode(true);
+  if (status.poolerActive) {
+    try {
+      const res = await callPoolerApi<{ readMs: number; totalMs: number }>('/api/db/test', 'POST', {}, 10000);
+      if (typeof res?.totalMs === 'number') {
+        return res;
+      }
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        throw err;
+      }
+    }
+  }
+
   const startTime = performance.now();
   await withSupabaseRetry(async () => {
     const { error: readErr } = await supabase!

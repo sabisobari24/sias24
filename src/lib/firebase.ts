@@ -55,10 +55,22 @@ import {
   supabaseGetAttendanceWithFilter,
   supabasePingServer,
   supabaseTestReadWrite,
-  setSupabaseClientRole
+  setSupabaseClientRole,
+  setSupabaseActiveStudentKeys,
+  getSupabasePoolerStatus,
+  refreshSupabasePoolerStatus,
+  type SupabasePoolerStatus
 } from './supabaseDb';
 
-export { isSupabaseConfigured, isSupabaseSecretKeyConfigured, setSupabaseClientRole };
+export {
+  isSupabaseConfigured,
+  isSupabaseSecretKeyConfigured,
+  setSupabaseClientRole,
+  setSupabaseActiveStudentKeys,
+  getSupabasePoolerStatus,
+  refreshSupabasePoolerStatus,
+  type SupabasePoolerStatus
+};
 
 export function getActiveDbBackend(): 'supabase' | 'firebase' {
   const configuredBackend = String((import.meta as any).env?.VITE_STORAGE_BACKEND || '').toLowerCase().trim();
