@@ -49,11 +49,73 @@ export const ALL_SIAS_COLLECTIONS = [
   'cbt_email_verifications',
 ] as const;
 
+const HEAVY_COLLECTIONS = new Set<string>([
+  'student_submissions',
+  'elearning_materials',
+  'students',
+  'attendance',
+  'question_banks',
+  'pkks_evidences',
+  'web_content',
+]);
+
+const STAFF_REALTIME_ROLES = new Set<string>([
+  'admin',
+  'guru',
+  'wali_kelas',
+  'bk',
+  'guru_wali',
+  'piket',
+  'pelatih',
+  'tendik',
+  'pengawas',
+]);
+
+const STUDENT_DELTA_COLLECTIONS = [
+  'settings',
+  'exam_schedules',
+  'exam_grades',
+  'student_permits',
+  'elearning_materials',
+  'violations',
+  'homeroom_notes',
+  'counselor_notes',
+  'bimbingan_schedules',
+  'pemberkasan_schedules',
+  'eco_deposits',
+];
+
 type StatusCallback = (status: 'online' | 'offline' | 'high_latency', latency?: number) => void;
 let statusNotifier: StatusCallback = () => {};
 
 export function setSupabaseStatusNotifier(cb: StatusCallback) {
   statusNotifier = cb;
+}
+
+// Track active role so high-concurrency tiers (1000+ siswa/orangtua/publik) use
+// lightweight delta polling + batch reads instead of holding 1000 open Realtime WAL channels.
+let activeClientRole: string | null = null;
+let deltaPollTimer: number | null = null;
+let lastDeltaWatermarkIso: string = new Date().toISOString();
+let deltaVisibilityListenerAttached = false;
+let lastDeltaCheckMs = 0;
+
+export function setSupabaseClientRole(role: string | null) {
+  const normalized = role ? String(role).toLowerCase().trim() : null;
+  if (activeClientRole === normalized) return;
+  activeClientRole = normalized;
+
+  if (normalized && STAFF_REALTIME_ROLES.has(normalized)) {
+    stopDeltaPolling();
+    ensureSharedRealtimeSubscription();
+  } else {
+    teardownSharedRealtimeSubscription();
+    if (normalized) {
+      startDeltaPolling();
+    } else {
+      stopDeltaPolling();
+    }
+  }
 }
 
 // Local sanitization mirror (avoid circular dependency with firebase.ts)
@@ -124,22 +186,122 @@ export function formatSupabaseErrorMessage(err: any): string {
   if (code === '42501' || msg.toLowerCase().includes('row-level security') || msg.toLowerCase().includes('permission denied')) {
     return 'Akses ditolak oleh kebijakan Row Level Security (RLS) Supabase. Pastikan skrip setup SQL terbaru sudah dijalankan.';
   }
-  if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('network')) {
-    return 'Gagal menghubungi server Supabase. Periksa koneksi internet atau VITE_SUPABASE_URL Anda.';
+  if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('network') || msg.toLowerCase().includes('timeout')) {
+    return 'Koneksi ke server Supabase sedang padat atau lambat. Sistem sedang mencoba menghubungkan ulang secara otomatis.';
   }
   return msg;
 }
 
 // ============================================================================
-// SINGLE SHARED REALTIME CHANNEL + IN-MEMORY COLLECTION STORE
+// PER-TAB CONCURRENCY LIMITER + RETRY WITH EXPONENTIAL BACKOFF & JITTER
+// ============================================================================
+const MAX_CONCURRENT_REQUESTS = 3;
+const REQUEST_TIMEOUT_MS = 18000;
+let activeRequestCount = 0;
+const requestQueue: Array<() => void> = [];
+
+async function runQueuedSupabaseOp<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeRequestCount >= MAX_CONCURRENT_REQUESTS) {
+    await new Promise<void>((resolve) => {
+      requestQueue.push(resolve);
+    });
+  }
+  activeRequestCount++;
+  try {
+    return await fn();
+  } finally {
+    activeRequestCount = Math.max(0, activeRequestCount - 1);
+    const next = requestQueue.shift();
+    if (next) next();
+  }
+}
+
+function isRetryableError(err: any): boolean {
+  const status = Number(err?.status || err?.statusCode || 0);
+  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 408) {
+    return true;
+  }
+  const code = String(err?.code || '').toUpperCase();
+  if (code === '42P01' || code === '42501' || code === '23505') return false;
+  const msg = String(err?.message || err || '').toLowerCase();
+  if (
+    msg.includes('secret api key') ||
+    msg.includes('row-level security') ||
+    msg.includes('does not exist')
+  ) {
+    return false;
+  }
+  return (
+    msg.includes('timeout') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many') ||
+    msg.includes('temporarily unavailable') ||
+    msg.includes('connection') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('429') ||
+    msg.includes('pgrst')
+  );
+}
+
+async function withSupabaseRetry<T>(
+  operation: () => Promise<T>,
+  maxRetries = 3,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<T> {
+  return runQueuedSupabaseOp(async () => {
+    let lastError: any;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      let timerId: number | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timerId = window.setTimeout(() => reject(new Error('Supabase request timeout')), timeoutMs);
+        });
+        const res = await Promise.race([operation(), timeoutPromise]);
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        return res;
+      } catch (err) {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        lastError = err;
+        if (attempt >= maxRetries || !isRetryableError(err)) {
+          throw err;
+        }
+        // Full randomized jittered exponential backoff to avoid 1000-user thundering herd
+        const baseDelay = 400 * Math.pow(2, attempt);
+        const jitteredMs = Math.round(baseDelay * (0.5 + Math.random()));
+        if (attempt >= 1) {
+          statusNotifier('high_latency');
+        }
+        await new Promise((r) => setTimeout(r, jitteredMs));
+      }
+    }
+    throw lastError;
+  });
+}
+
+// ============================================================================
+// SINGLE SHARED REALTIME CHANNEL (STAFF) + IN-MEMORY & COALESCED BATCH STORE
 // ============================================================================
 type CollectionListener = (items: any[]) => void;
 const collectionListeners = new Map<string, Set<CollectionListener>>();
 const singleDocListeners = new Map<string, Set<(docData: any | null) => void>>();
 const collectionCache = new Map<string, Map<string, any>>();
+const collectionFetchedAt = new Map<string, number>();
 const inflightFetches = new Map<string, Promise<any[]>>();
 const recentLocalWrites = new Map<string, number>();
 let sharedRealtimeChannel: RealtimeChannel | null = null;
+
+// Microtask batch coalescing queue (turns 35 parallel syncCollection calls into ~3-5 batched HTTP calls)
+const pendingBatchFetches = new Map<
+  string,
+  { resolve: (rows: any[]) => void; reject: (err: any) => void }[]
+>();
+let batchFlushTimer: number | null = null;
+
+const IN_MEMORY_FRESH_MS = 18000;
+const LOCAL_SWR_FRESH_MS = 35000;
 
 function markRecentLocalWrite(collectionPath: string, id: string) {
   recentLocalWrites.set(`${collectionPath}::${id}`, Date.now());
@@ -180,6 +342,7 @@ function notifyCollectionSubscribers(collectionPath: string) {
     try {
       safeLocalStorageSet(`siakad_col_initialized_${collectionPath}`, 'true');
       safeLocalStorageSet(`siakad_${collectionPath}`, JSON.stringify(items));
+      safeLocalStorageSet(`siakad_sync_ts_${collectionPath}`, String(Date.now()));
     } catch {
       /* ignore localStorage quota overflow */
     }
@@ -214,8 +377,23 @@ function notifyCollectionSubscribers(collectionPath: string) {
   }
 }
 
+function teardownSharedRealtimeSubscription() {
+  if (sharedRealtimeChannel && supabase) {
+    try {
+      supabase.removeChannel(sharedRealtimeChannel);
+    } catch {
+      /* ignore */
+    }
+    sharedRealtimeChannel = null;
+  }
+}
+
 function ensureSharedRealtimeSubscription() {
   if (!supabase || sharedRealtimeChannel) return;
+  if (!activeClientRole || !STAFF_REALTIME_ROLES.has(activeClientRole)) {
+    // Public / 1000+ Student tier uses batched reads + jittered delta polling
+    return;
+  }
 
   sharedRealtimeChannel = supabase
     .channel('sias_documents_realtime_sync')
@@ -249,29 +427,38 @@ function ensureSharedRealtimeSubscription() {
         }
 
         const parsedData = parseRowData(row.data);
-        // Guard against Postgres WAL omitting large/TOASTed JSONB payloads or empty partial events:
-        // never overwrite a rich document with `{ id: docId }`, fetch authoritative row instead.
+        // Guard against Postgres WAL omitting large/TOASTed JSONB payloads:
+        // only fetch authoritative row if this client actively subscribes to colName, and jitter it.
         if (!parsedData || Object.keys(parsedData).length === 0) {
-          const client = supabase;
-          if (!client) return;
-          void (async () => {
-            try {
-              const { data: freshRow, error } = await client
-                .from(TABLE_NAME)
-                .select('id, data')
-                .eq('collection_name', colName)
-                .eq('id', docId)
-                .maybeSingle();
-              if (error || !freshRow) return;
-              const freshData = parseRowData(freshRow.data);
-              if (!freshData || Object.keys(freshData).length === 0) return;
-              if (isRecentLocalWrite(colName, docId) && map!.has(docId)) return;
-              map!.set(docId, { ...freshData, id: docId });
-              notifyCollectionSubscribers(colName);
-            } catch {
-              /* ignore realtime fetch retry failure */
-            }
-          })();
+          const hasSubscriber =
+            collectionListeners.has(colName) || singleDocListeners.has(`${colName}::${docId}`);
+          if (!hasSubscriber || !supabase) return;
+          const jitterMs = 250 + Math.floor(Math.random() * 1200);
+          window.setTimeout(() => {
+            if (!supabase) return;
+            void (async () => {
+              try {
+                const freshRow = await withSupabaseRetry(async () => {
+                  const { data, error } = await supabase!
+                    .from(TABLE_NAME)
+                    .select('id, data')
+                    .eq('collection_name', colName)
+                    .eq('id', docId)
+                    .maybeSingle();
+                  if (error) throw error;
+                  return data;
+                }, 1);
+                if (!freshRow) return;
+                const freshData = parseRowData(freshRow.data);
+                if (!freshData || Object.keys(freshData).length === 0) return;
+                if (isRecentLocalWrite(colName, docId) && map!.has(docId)) return;
+                map!.set(docId, { ...freshData, id: docId });
+                notifyCollectionSubscribers(colName);
+              } catch {
+                /* ignore realtime fetch retry failure */
+              }
+            })();
+          }, jitterMs);
           return;
         }
 
@@ -289,55 +476,264 @@ function ensureSharedRealtimeSubscription() {
     });
 }
 
-async function fetchCollectionRows(collectionPath: string): Promise<any[]> {
+async function runDeltaRefreshNow(force = false) {
+  if (!supabase || isSupabaseSecretKeyConfigured()) return;
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible' && !force) return;
+  const now = Date.now();
+  if (!force && now - lastDeltaCheckMs < 20000) return;
+  lastDeltaCheckMs = now;
+
+  try {
+    const activeCols = STUDENT_DELTA_COLLECTIONS.filter(
+      (col) =>
+        collectionListeners.has(col) ||
+        Array.from(singleDocListeners.keys()).some((k) => k.startsWith(`${col}::`))
+    );
+    if (activeCols.length === 0) return;
+
+    const sinceIso = lastDeltaWatermarkIso;
+    const startTime = performance.now();
+    const changedRows = await withSupabaseRetry(async () => {
+      const { data, error } = await supabase!
+        .from(TABLE_NAME)
+        .select('collection_name, id, data, updated_at')
+        .in('collection_name', activeCols)
+        .gte('updated_at', sinceIso)
+        .limit(500);
+      if (error) throw error;
+      return data || [];
+    }, 1);
+
+    const latency = Math.round(performance.now() - startTime);
+    statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
+
+    if (changedRows.length === 0) return;
+
+    let maxUpdatedAt = sinceIso;
+    const touchedCollections = new Set<string>();
+    for (const row of changedRows) {
+      const colName = row?.collection_name;
+      const docId = row?.id;
+      if (!colName || !docId) continue;
+      if (row.updated_at && row.updated_at > maxUpdatedAt) {
+        maxUpdatedAt = row.updated_at;
+      }
+      if (isRecentLocalWrite(colName, docId)) continue;
+      const parsedData = parseRowData(row.data);
+      if (!parsedData) continue;
+
+      let map = collectionCache.get(colName);
+      if (!map) {
+        map = new Map<string, any>();
+        collectionCache.set(colName, map);
+      }
+      map.set(docId, { ...parsedData, id: docId });
+      touchedCollections.add(colName);
+    }
+    lastDeltaWatermarkIso = maxUpdatedAt;
+    touchedCollections.forEach((c) => {
+      collectionFetchedAt.set(c, Date.now());
+      notifyCollectionSubscribers(c);
+    });
+  } catch {
+    statusNotifier('high_latency');
+  }
+}
+
+function handleDeltaVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    const delay = 400 + Math.floor(Math.random() * 1500);
+    window.setTimeout(() => {
+      void runDeltaRefreshNow(false);
+    }, delay);
+  }
+}
+
+function startDeltaPolling() {
+  if (typeof window === 'undefined') return;
+  if (!deltaVisibilityListenerAttached && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleDeltaVisibilityChange);
+    deltaVisibilityListenerAttached = true;
+  }
+  if (deltaPollTimer !== null) return;
+
+  const scheduleNext = () => {
+    // 45s to 70s randomized jitter so 1000 students spread delta checks evenly
+    const intervalMs = 45000 + Math.floor(Math.random() * 25000);
+    deltaPollTimer = window.setTimeout(async () => {
+      deltaPollTimer = null;
+      if (activeClientRole && !STAFF_REALTIME_ROLES.has(activeClientRole)) {
+        await runDeltaRefreshNow(false);
+        scheduleNext();
+      }
+    }, intervalMs);
+  };
+  scheduleNext();
+}
+
+function stopDeltaPolling() {
+  if (deltaPollTimer !== null) {
+    window.clearTimeout(deltaPollTimer);
+    deltaPollTimer = null;
+  }
+}
+
+async function fetchCollectionGroup(collectionNames: string[]): Promise<Record<string, any[]>> {
   if (isSupabaseSecretKeyConfigured()) {
     throw new Error('Forbidden use of secret API key in browser');
   }
-  if (!supabase) return [];
+  if (!supabase || collectionNames.length === 0) return {};
 
+  const startTime = performance.now();
+  const grouped = new Map<string, Map<string, any>>();
+  collectionNames.forEach((name) => {
+    grouped.set(name, new Map<string, any>());
+  });
+
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    const pageRows = await withSupabaseRetry(async () => {
+      const q =
+        collectionNames.length === 1
+          ? supabase!
+              .from(TABLE_NAME)
+              .select('collection_name, id, data')
+              .eq('collection_name', collectionNames[0])
+              .range(from, from + pageSize - 1)
+          : supabase!
+              .from(TABLE_NAME)
+              .select('collection_name, id, data')
+              .in('collection_name', collectionNames)
+              .range(from, from + pageSize - 1);
+
+      const { data, error } = await q;
+      if (error) throw error;
+      return data || [];
+    });
+
+    for (const row of pageRows) {
+      const colName = row?.collection_name || (collectionNames.length === 1 ? collectionNames[0] : '');
+      if (!colName || !row?.id) continue;
+      let colMap = grouped.get(colName);
+      if (!colMap) {
+        colMap = new Map<string, any>();
+        grouped.set(colName, colMap);
+      }
+      const existingMemMap = collectionCache.get(colName);
+      const parsedData = parseRowData(row.data);
+      if (parsedData && Object.keys(parsedData).length > 0) {
+        colMap.set(row.id, { ...parsedData, id: row.id });
+      } else if (existingMemMap?.has(row.id)) {
+        colMap.set(row.id, existingMemMap.get(row.id));
+      } else {
+        colMap.set(row.id, { id: row.id });
+      }
+    }
+
+    if (pageRows.length < pageSize) break;
+    from += pageSize;
+  }
+
+  const latency = Math.round(performance.now() - startTime);
+  statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
+
+  const now = Date.now();
+  const result: Record<string, any[]> = {};
+  grouped.forEach((colMap, colName) => {
+    collectionCache.set(colName, colMap);
+    collectionFetchedAt.set(colName, now);
+    result[colName] = Array.from(colMap.values());
+  });
+  return result;
+}
+
+async function flushPendingBatchFetches() {
+  batchFlushTimer = null;
+  if (pendingBatchFetches.size === 0) return;
+
+  const snapshot = Array.from(pendingBatchFetches.entries());
+  pendingBatchFetches.clear();
+
+  const lightCols: string[] = [];
+  const heavyCols: string[] = [];
+  const resolversMap = new Map<string, Array<{ resolve: (rows: any[]) => void; reject: (err: any) => void }>>();
+
+  for (const [col, waiters] of snapshot) {
+    resolversMap.set(col, waiters);
+    if (HEAVY_COLLECTIONS.has(col)) {
+      heavyCols.push(col);
+    } else {
+      lightCols.push(col);
+    }
+  }
+
+  // Group light collections into chunks of 8 per single HTTP query
+  const chunks: string[][] = [];
+  const BATCH_CHUNK_SIZE = 8;
+  for (let i = 0; i < lightCols.length; i += BATCH_CHUNK_SIZE) {
+    chunks.push(lightCols.slice(i, i + BATCH_CHUNK_SIZE));
+  }
+  // Keep heavy collections isolated so one big table never stalls fast config/schedule loads
+  for (const hCol of heavyCols) {
+    chunks.push([hCol]);
+  }
+
+  await Promise.all(
+    chunks.map(async (colsChunk) => {
+      try {
+        const groupedResults = await fetchCollectionGroup(colsChunk);
+        for (const col of colsChunk) {
+          const rows = groupedResults[col] || [];
+          resolversMap.get(col)?.forEach((w) => w.resolve(rows));
+        }
+      } catch (err) {
+        for (const col of colsChunk) {
+          resolversMap.get(col)?.forEach((w) => w.reject(err));
+        }
+      }
+    })
+  );
+}
+
+function fetchCollectionRowsCoalesced(collectionPath: string, forceFresh = false): Promise<any[]> {
+  if (!forceFresh) {
+    const lastFetched = collectionFetchedAt.get(collectionPath) || 0;
+    const memMap = collectionCache.get(collectionPath);
+    if (memMap && Date.now() - lastFetched < IN_MEMORY_FRESH_MS) {
+      return Promise.resolve(Array.from(memMap.values()));
+    }
+  }
+
+  const existingInflight = inflightFetches.get(collectionPath);
+  if (existingInflight) return existingInflight;
+
+  const promise = new Promise<any[]>((resolve, reject) => {
+    const list = pendingBatchFetches.get(collectionPath) || [];
+    list.push({ resolve, reject });
+    pendingBatchFetches.set(collectionPath, list);
+
+    if (batchFlushTimer === null) {
+      batchFlushTimer = window.setTimeout(() => {
+        void flushPendingBatchFetches();
+      }, 35);
+    }
+  }).finally(() => {
+    inflightFetches.delete(collectionPath);
+  });
+
+  inflightFetches.set(collectionPath, promise);
+  return promise;
+}
+
+async function fetchCollectionRows(collectionPath: string): Promise<any[]> {
   const existingFetch = inflightFetches.get(collectionPath);
   if (existingFetch) return existingFetch;
 
   const promise = (async () => {
-    const startTime = performance.now();
-    // Paginate cleanly in 1000-row chunks so large schools never truncate at Supabase default 1000 limit
-    const allRows: any[] = [];
-    const pageSize = 1000;
-    let from = 0;
-
-    while (true) {
-      const { data, error } = await supabase!
-        .from(TABLE_NAME)
-        .select('id, data')
-        .eq('collection_name', collectionPath)
-        .range(from, from + pageSize - 1);
-
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      allRows.push(...data);
-      if (data.length < pageSize) break;
-      from += pageSize;
-    }
-
-    const latency = Math.round(performance.now() - startTime);
-    statusNotifier('online', latency);
-
-    const existingMemMap = collectionCache.get(collectionPath);
-    const map = new Map<string, any>();
-    for (const row of allRows) {
-      if (row && row.id) {
-        const parsedData = parseRowData(row.data);
-        if (parsedData && Object.keys(parsedData).length > 0) {
-          map.set(row.id, { ...parsedData, id: row.id });
-        } else if (existingMemMap?.has(row.id)) {
-          map.set(row.id, existingMemMap.get(row.id));
-        } else {
-          map.set(row.id, { id: row.id });
-        }
-      }
-    }
-    collectionCache.set(collectionPath, map);
-    return Array.from(map.values());
+    const res = await fetchCollectionGroup([collectionPath]);
+    return res[collectionPath] || [];
   })();
 
   inflightFetches.set(collectionPath, promise);
@@ -378,7 +774,9 @@ export function supabaseSyncCollection<T extends { id: string }>(
 ): () => void {
   const cacheKey = `siakad_${collectionPath}`;
   const initKey = `siakad_col_initialized_${collectionPath}`;
+  const syncTsKey = `siakad_sync_ts_${collectionPath}`;
   const deletedIds = getLocalDeletedIds(collectionPath);
+  let hasWarmLocalCache = false;
 
   // Instant cached load (check authoritative in-memory cache first, then localStorage, then initialData)
   const loadFallback = () => {
@@ -386,6 +784,7 @@ export function supabaseSyncCollection<T extends { id: string }>(
     if (memMap && memMap.size > 0) {
       const memItems = Array.from(memMap.values()).filter((item: any) => item && item.id && !deletedIds.has(item.id));
       if (memItems.length > 0) {
+        hasWarmLocalCache = true;
         onUpdate(memItems as T[]);
         return;
       }
@@ -398,6 +797,15 @@ export function supabaseSyncCollection<T extends { id: string }>(
         if (Array.isArray(parsed) && parsed.length > 0) {
           const filtered = parsed.filter((item: any) => item && item.id && !deletedIds.has(item.id));
           if (filtered.length > 0) {
+            hasWarmLocalCache = true;
+            // Hydrate in-memory cache from localStorage so subsequent writes merge fast without extra SELECT
+            if (!collectionCache.has(collectionPath)) {
+              const map = new Map<string, any>();
+              filtered.forEach((item: any) => {
+                if (item?.id) map.set(item.id, item);
+              });
+              collectionCache.set(collectionPath, map);
+            }
             onUpdate(filtered as T[]);
             return;
           }
@@ -425,20 +833,20 @@ export function supabaseSyncCollection<T extends { id: string }>(
 
   ensureSharedRealtimeSubscription();
 
-  // Fetch authoritative rows from Supabase PostgreSQL
-  (async () => {
+  let cancelled = false;
+
+  const performServerSync = async () => {
+    if (cancelled) return;
     if (isSupabaseSecretKeyConfigured()) {
       statusNotifier('offline');
       return;
     }
     if (!supabase) return;
     try {
-      const serverItems = await fetchCollectionRows(collectionPath);
+      const serverItems = await fetchCollectionRowsCoalesced(collectionPath);
+      if (cancelled) return;
 
       if (collectionPath === 'web_content' && initialData.length > 0) {
-        // Ensure every canonical web section (home, academic, kesiswaan, sarpras, berita)
-        // exists in Supabase and sparse pre-created docs (e.g. only headmaster photo saved early)
-        // retain structural baseline keys without overwriting any user edits.
         const serverMap = new Map<string, any>();
         serverItems.forEach((item) => {
           if (item && item.id) serverMap.set(item.id, item);
@@ -452,7 +860,6 @@ export function supabaseSyncCollection<T extends { id: string }>(
             serverMap.set(baseItem.id, baseItem);
             docsToUpsert.push(baseItem);
           } else {
-            // Hydrate missing structural keys ONLY when undefined on server
             let needsHydration = false;
             const hydrated = { ...existing };
             for (const key of Object.keys(baseItem)) {
@@ -482,17 +889,18 @@ export function supabaseSyncCollection<T extends { id: string }>(
 
       if (serverItems.length === 0 && initialData.length > 0) {
         const initDocId = `init_${collectionPath}`;
-        const { data: colInit } = await supabase
-          .from(TABLE_NAME)
-          .select('id')
-          .eq('collection_name', 'settings')
-          .eq('id', initDocId)
-          .maybeSingle();
+        const colInit = await withSupabaseRetry(async () => {
+          const { data, error } = await supabase!
+            .from(TABLE_NAME)
+            .select('id')
+            .eq('collection_name', 'settings')
+            .eq('id', initDocId)
+            .maybeSingle();
+          if (error) throw error;
+          return data;
+        });
 
-        // Always seed an uninitialized Supabase database regardless of stale browser localStorage
-        const shouldSeed = !colInit;
-
-        if (shouldSeed) {
+        if (!colInit) {
           const toSeed = initialData.filter((item) => item && item.id && !deletedIds.has(item.id));
           if (toSeed.length > 0) {
             await supabaseSaveDocumentsBatch(collectionPath, toSeed);
@@ -510,11 +918,28 @@ export function supabaseSyncCollection<T extends { id: string }>(
       notifyCollectionSubscribers(collectionPath);
     } catch (err) {
       console.warn(`[Supabase] Failed loading ${collectionPath}:`, formatSupabaseErrorMessage(err));
-      statusNotifier('offline');
+      statusNotifier('high_latency');
     }
-  })();
+  };
+
+  // SWR Jitter: If browser already has fresh cached data (< 35s old, e.g. OAuth return or page refresh),
+  // defer remote sync with 1.2s-4.5s random jitter so 1000 simultaneous reloads spread smoothly.
+  const lastLocalSyncTs = Number(safeLocalStorageGet(syncTsKey) || 0);
+  const isLocalCacheFresh = hasWarmLocalCache && lastLocalSyncTs > 0 && Date.now() - lastLocalSyncTs < LOCAL_SWR_FRESH_MS;
+  let swrTimer: number | null = null;
+
+  if (isLocalCacheFresh && !collectionFetchedAt.has(collectionPath)) {
+    const jitterMs = 1200 + Math.floor(Math.random() * 3300);
+    swrTimer = window.setTimeout(() => {
+      void performServerSync();
+    }, jitterMs);
+  } else {
+    void performServerSync();
+  }
 
   return () => {
+    cancelled = true;
+    if (swrTimer !== null) window.clearTimeout(swrTimer);
     const set = collectionListeners.get(collectionPath);
     if (set) {
       set.delete(onUpdate);
@@ -537,25 +962,29 @@ export function supabaseSyncSingleDoc<T extends Record<string, any>>(
   }
   set.add(onUpdate);
 
+  // Instant memory cache delivery if already synced via coalesced batch
+  const memExisting = collectionCache.get(collectionPath)?.get(docId);
+  if (memExisting) {
+    onUpdate({ ...(defaults || {}), ...memExisting } as T);
+  }
+
   ensureSharedRealtimeSubscription();
 
+  let cancelled = false;
   (async () => {
     if (!supabase) {
       if (defaults) onUpdate(defaults);
       return;
     }
     try {
-      const { data, error } = await supabase
-        .from(TABLE_NAME)
-        .select('id, data')
-        .eq('collection_name', collectionPath)
-        .eq('id', docId)
-        .maybeSingle();
+      // Coalesce into collection batch load instead of opening extra standalone HTTP calls
+      const rows = await fetchCollectionRowsCoalesced(collectionPath);
+      if (cancelled) return;
+      const matched = rows.find((r) => r && r.id === docId);
 
-      if (error) throw error;
       statusNotifier('online');
 
-      if (!data) {
+      if (!matched) {
         if (defaults) {
           await supabaseSaveDocument(collectionPath, docId, defaults).catch(() => {});
           onUpdate(defaults);
@@ -563,23 +992,16 @@ export function supabaseSyncSingleDoc<T extends Record<string, any>>(
           onUpdate(null);
         }
       } else {
-        const parsedData = parseRowData(data.data) || {};
-        const merged = { ...parsedData, id: data.id } as unknown as T;
-        let map = collectionCache.get(collectionPath);
-        if (!map) {
-          map = new Map();
-          collectionCache.set(collectionPath, map);
-        }
-        map.set(docId, merged);
-        onUpdate(merged);
+        onUpdate(matched as T);
       }
     } catch (err) {
       console.warn(`[Supabase] Single doc sync fallback (${collectionPath}/${docId}):`, formatSupabaseErrorMessage(err));
-      if (defaults) onUpdate(defaults);
+      if (defaults && !memExisting) onUpdate(defaults);
     }
   })();
 
   return () => {
+    cancelled = true;
     const listeners = singleDocListeners.get(key);
     if (listeners) {
       listeners.delete(onUpdate);
@@ -595,20 +1017,27 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
 
-  // Preserve Firestore merge: true behavior by merging with existing authoritative document fields
+  // Preserve Firestore merge: true behavior using cached document first;
+  // only query remote row if payload is a small sparse patch (<= 2 keys) and not in cache.
   let existingDoc = getCachedMergedDoc(collectionPath, id);
-  const looksSparse = !existingDoc || Object.keys(existingDoc).length <= 3;
-  if (looksSparse) {
+  const incomingKeyCount = data && typeof data === 'object' ? Object.keys(data).length : 0;
+  const needsRemoteLookup = !existingDoc && incomingKeyCount > 0 && incomingKeyCount <= 2;
+
+  if (needsRemoteLookup) {
     try {
-      const { data: remoteRow } = await supabase
-        .from(TABLE_NAME)
-        .select('data')
-        .eq('collection_name', collectionPath)
-        .eq('id', id)
-        .maybeSingle();
+      const remoteRow = await withSupabaseRetry(async () => {
+        const { data: row, error } = await supabase!
+          .from(TABLE_NAME)
+          .select('data')
+          .eq('collection_name', collectionPath)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) throw error;
+        return row;
+      }, 1);
       const parsedRemote = parseRowData(remoteRow?.data);
       if (parsedRemote) {
-        existingDoc = { ...parsedRemote, ...(existingDoc || {}) };
+        existingDoc = parsedRemote;
       }
     } catch {
       /* proceed with available doc */
@@ -624,23 +1053,21 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
   });
 
   const startTime = performance.now();
-  const { error } = await supabase
-    .from(TABLE_NAME)
-    .upsert(
-      {
-        collection_name: collectionPath,
-        id,
-        data: cleanPayload,
-        updated_at: nowIso,
-      },
-      { onConflict: 'collection_name,id' }
-    );
+  await withSupabaseRetry(async () => {
+    const { error } = await supabase!
+      .from(TABLE_NAME)
+      .upsert(
+        {
+          collection_name: collectionPath,
+          id,
+          data: cleanPayload,
+          updated_at: nowIso,
+        },
+        { onConflict: 'collection_name,id' }
+      );
+    if (error) throw error;
+  });
 
-  if (error) {
-    throw new Error(formatSupabaseErrorMessage(error));
-  }
-
-  // Only commit to in-memory cache, recent-write guard, and localStorage AFTER DB upsert succeeds
   markRecentLocalWrite(collectionPath, id);
   let map = collectionCache.get(collectionPath);
   if (!map) {
@@ -648,8 +1075,10 @@ export async function supabaseSaveDocument(collectionPath: string, id: string, d
     collectionCache.set(collectionPath, map);
   }
   map.set(id, cleanPayload);
+  collectionFetchedAt.set(collectionPath, Date.now());
 
-  statusNotifier('online', Math.round(performance.now() - startTime));
+  const latency = Math.round(performance.now() - startTime);
+  statusNotifier(latency > 2500 ? 'high_latency' : 'online', latency);
   notifyCollectionSubscribers(collectionPath);
 }
 
@@ -660,13 +1089,14 @@ export async function supabaseDeleteDocument(collectionPath: string, id: string)
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
 
-  const { error } = await supabase
-    .from(TABLE_NAME)
-    .delete()
-    .eq('collection_name', collectionPath)
-    .eq('id', id);
-
-  if (error) throw new Error(formatSupabaseErrorMessage(error));
+  await withSupabaseRetry(async () => {
+    const { error } = await supabase!
+      .from(TABLE_NAME)
+      .delete()
+      .eq('collection_name', collectionPath)
+      .eq('id', id);
+    if (error) throw error;
+  });
 
   markRecentLocalWrite(collectionPath, id);
   const map = collectionCache.get(collectionPath);
@@ -713,17 +1143,19 @@ export async function supabaseSaveDocumentsBatch(collectionPath: string, items: 
   const chunkSize = 250;
   for (let i = 0; i < rowsToUpsert.length; i += chunkSize) {
     const chunk = rowsToUpsert.slice(i, i + chunkSize);
-    const { error } = await supabase
-      .from(TABLE_NAME)
-      .upsert(chunk, { onConflict: 'collection_name,id' });
-    if (error) throw new Error(formatSupabaseErrorMessage(error));
+    await withSupabaseRetry(async () => {
+      const { error } = await supabase!
+        .from(TABLE_NAME)
+        .upsert(chunk, { onConflict: 'collection_name,id' });
+      if (error) throw error;
+    });
   }
 
-  // Commit staged docs to memory & subscribers after DB batch upsert succeeds
   for (const { id, merged } of stagedDocs) {
     markRecentLocalWrite(collectionPath, id);
     map.set(id, merged);
   }
+  collectionFetchedAt.set(collectionPath, Date.now());
 
   statusNotifier('online');
   notifyCollectionSubscribers(collectionPath);
@@ -742,12 +1174,14 @@ export async function supabaseDeleteDocumentsBatch(collectionPath: string, ids: 
   const chunkSize = 250;
   for (let i = 0; i < validIds.length; i += chunkSize) {
     const chunk = validIds.slice(i, i + chunkSize);
-    const { error } = await supabase
-      .from(TABLE_NAME)
-      .delete()
-      .eq('collection_name', collectionPath)
-      .in('id', chunk);
-    if (error) throw new Error(formatSupabaseErrorMessage(error));
+    await withSupabaseRetry(async () => {
+      const { error } = await supabase!
+        .from(TABLE_NAME)
+        .delete()
+        .eq('collection_name', collectionPath)
+        .in('id', chunk);
+      if (error) throw error;
+    });
   }
 
   const map = collectionCache.get(collectionPath);
@@ -781,17 +1215,22 @@ export async function supabaseClearAllCollections(collectionsToClear: string[]):
 
   for (const col of collectionsToClear) {
     collectionCache.set(col, new Map());
+    collectionFetchedAt.delete(col);
     safeLocalStorageSet(`siakad_${col}`, JSON.stringify([]));
     safeLocalStorageSet(`siakad_col_initialized_${col}`, 'true');
 
-    const { error } = await supabase
-      .from(TABLE_NAME)
-      .delete()
-      .eq('collection_name', col);
-    if (error) {
+    try {
+      await withSupabaseRetry(async () => {
+        const { error } = await supabase!
+          .from(TABLE_NAME)
+          .delete()
+          .eq('collection_name', col);
+        if (error) throw error;
+      });
+    } catch (error) {
       console.warn(`[Supabase] Error clearing ${col}:`, formatSupabaseErrorMessage(error));
     }
-    // Record server initialization marker so intentionally cleared collections do not re-seed defaults on reload
+
     await supabaseSaveDocument('settings', `init_${col}`, {
       initialized: true,
       collection: col,
@@ -808,14 +1247,17 @@ export async function supabaseClearAllCollections(collectionsToClear: string[]):
 
 export async function supabaseGetDocument<T = any>(collectionPath: string, id: string): Promise<T | null> {
   if (!supabase || !id) return null;
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .select('id, data')
-    .eq('collection_name', collectionPath)
-    .eq('id', id)
-    .maybeSingle();
+  const data = await withSupabaseRetry(async () => {
+    const { data: row, error } = await supabase!
+      .from(TABLE_NAME)
+      .select('id, data')
+      .eq('collection_name', collectionPath)
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw error;
+    return row;
+  });
 
-  if (error) throw error;
   if (!data) return null;
   return { ...(data.data || {}), id: data.id } as T;
 }
@@ -830,17 +1272,19 @@ export async function supabaseQueryByField<T = any>(
   value: string
 ): Promise<T[]> {
   if (!supabase) return [];
-  // Only allow safe alphanumeric/underscore property names for JSONB path lookup
   if (!/^[a-zA-Z0-9_]+$/.test(field)) return [];
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .select('id, data')
-    .eq('collection_name', collectionPath)
-    .filter(`data->>${field}`, 'eq', value);
+  const data = await withSupabaseRetry(async () => {
+    const { data: rows, error } = await supabase!
+      .from(TABLE_NAME)
+      .select('id, data')
+      .eq('collection_name', collectionPath)
+      .filter(`data->>${field}`, 'eq', value);
+    if (error) throw error;
+    return rows || [];
+  });
 
-  if (error) throw error;
-  return (data || []).map((row: any) => ({ ...(row.data || {}), id: row.id })) as T[];
+  return data.map((row: any) => ({ ...(row.data || {}), id: row.id })) as T[];
 }
 
 export async function supabaseDeleteByField(
@@ -859,21 +1303,25 @@ export async function supabaseDeleteByField(
 
 export async function supabaseGetAttendanceWithFilter(dateFilter?: string, limitCount: number = 50) {
   if (!supabase) return { items: [], lastDoc: null };
-  let q = supabase
-    .from(TABLE_NAME)
-    .select('id, data')
-    .eq('collection_name', 'attendance');
+  const data = await withSupabaseRetry(async () => {
+    let q = supabase!
+      .from(TABLE_NAME)
+      .select('id, data')
+      .eq('collection_name', 'attendance');
 
-  if (dateFilter) {
-    q = q.filter('data->>date', 'eq', dateFilter);
-  } else {
-    const currentMonth = new Date().toISOString().substring(0, 7);
-    q = q.filter('data->>date', 'gte', `${currentMonth}-01`).filter('data->>date', 'lte', `${currentMonth}-31`);
-  }
+    if (dateFilter) {
+      q = q.filter('data->>date', 'eq', dateFilter);
+    } else {
+      const currentMonth = new Date().toISOString().substring(0, 7);
+      q = q.filter('data->>date', 'gte', `${currentMonth}-01`).filter('data->>date', 'lte', `${currentMonth}-31`);
+    }
 
-  const { data, error } = await q.limit(limitCount);
-  if (error) throw error;
-  const items = (data || []).map((r: any) => ({ ...(r.data || {}), id: r.id }));
+    const { data: rows, error } = await q.limit(limitCount);
+    if (error) throw error;
+    return rows || [];
+  });
+
+  const items = data.map((r: any) => ({ ...(r.data || {}), id: r.id }));
   return { items, lastDoc: null };
 }
 
@@ -883,11 +1331,13 @@ export async function supabasePingServer(): Promise<number> {
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
   const startTime = performance.now();
-  const { error } = await supabase
-    .from(TABLE_NAME)
-    .select('id')
-    .limit(1);
-  if (error) throw error;
+  await withSupabaseRetry(async () => {
+    const { error } = await supabase!
+      .from(TABLE_NAME)
+      .select('id')
+      .limit(1);
+    if (error) throw error;
+  }, 1, 10000);
   return Math.round(performance.now() - startTime);
 }
 
@@ -897,14 +1347,15 @@ export async function supabaseTestReadWrite(): Promise<{ readMs: number; totalMs
   }
   if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
   const startTime = performance.now();
-  const { error: readErr } = await supabase
-    .from(TABLE_NAME)
-    .select('id')
-    .eq('collection_name', 'settings')
-    .eq('id', 'headmaster')
-    .maybeSingle();
-
-  if (readErr) throw readErr;
+  await withSupabaseRetry(async () => {
+    const { error: readErr } = await supabase!
+      .from(TABLE_NAME)
+      .select('id')
+      .eq('collection_name', 'settings')
+      .eq('id', 'headmaster')
+      .maybeSingle();
+    if (readErr) throw readErr;
+  }, 1);
   const readMs = Math.round(performance.now() - startTime);
 
   const testPayload = {
@@ -913,19 +1364,21 @@ export async function supabaseTestReadWrite(): Promise<{ readMs: number; totalMs
     message: 'Tes diagnosa mandiri Supabase PostgreSQL dari peramban pengguna',
     test: true,
   };
-  const { error: writeErr } = await supabase
-    .from(TABLE_NAME)
-    .upsert(
-      {
-        collection_name: 'system_diagnostics',
-        id: 'connection-test',
-        data: testPayload,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'collection_name,id' }
-    );
+  await withSupabaseRetry(async () => {
+    const { error: writeErr } = await supabase!
+      .from(TABLE_NAME)
+      .upsert(
+        {
+          collection_name: 'system_diagnostics',
+          id: 'connection-test',
+          data: testPayload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'collection_name,id' }
+      );
+    if (writeErr) throw writeErr;
+  }, 1);
 
-  if (writeErr) throw writeErr;
   const totalMs = Math.round(performance.now() - startTime);
   return { readMs, totalMs };
 }

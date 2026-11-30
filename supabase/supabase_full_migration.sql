@@ -52,6 +52,18 @@ CREATE INDEX IF NOT EXISTS idx_sias_docs_attendance_date
     ON public.sias_documents ((data->>'date'))
     WHERE collection_name = 'attendance';
 
+CREATE INDEX IF NOT EXISTS idx_sias_docs_submissions_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'student_submissions';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_exam_grades_student
+    ON public.sias_documents ((data->>'studentId'))
+    WHERE collection_name = 'exam_grades';
+
+CREATE INDEX IF NOT EXISTS idx_sias_docs_cbt_email_exam
+    ON public.sias_documents ((data->>'examId'))
+    WHERE collection_name = 'cbt_email_verifications';
+
 -- 4. Trigger Auto-Update Timestamp updated_at
 CREATE OR REPLACE FUNCTION public.set_sias_documents_updated_at()
 RETURNS TRIGGER

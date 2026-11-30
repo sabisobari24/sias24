@@ -254,6 +254,9 @@ export default function ExamBrowser({ exam, studentName, studentId, onClose, cbt
 
     try {
       await saveDocument('student_submissions', submissionId, submission);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('siakad_submission_saved', { detail: submission }));
+      }
 
       // Save overall score to student grades
       const gradeId = `grade-${studentName.replace(/\s+/g, '-').toLowerCase()}-${exam.id}`;
@@ -836,6 +839,9 @@ export default function ExamBrowser({ exam, studentName, studentId, onClose, cbt
     };
     try {
       await saveDocument('student_submissions', submissionId, submission);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('siakad_submission_saved', { detail: submission }));
+      }
     } catch (err) {
       console.warn('Could not persist Google Form submission marker to cloud:', err);
     }

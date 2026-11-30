@@ -52,10 +52,11 @@ import {
   supabaseDeleteByField,
   supabaseGetAttendanceWithFilter,
   supabasePingServer,
-  supabaseTestReadWrite
+  supabaseTestReadWrite,
+  setSupabaseClientRole
 } from './supabaseDb';
 
-export { isSupabaseConfigured, isSupabaseSecretKeyConfigured };
+export { isSupabaseConfigured, isSupabaseSecretKeyConfigured, setSupabaseClientRole };
 
 export function getActiveDbBackend(): 'supabase' | 'firebase' {
   const configuredBackend = String((import.meta as any).env?.VITE_STORAGE_BACKEND || '').toLowerCase().trim();
@@ -1046,7 +1047,6 @@ export async function saveDocument(collectionPath: string, id: string, data: any
 
   if (getActiveDbBackend() === 'supabase') {
     await supabaseSaveDocument(collectionPath, id, data);
-    notifyFirestoreStatus('online');
     notifyFirestoreQuota(false);
     return;
   }
@@ -1220,7 +1220,6 @@ export async function saveDocumentsBatch(collectionPath: string, items: any[]) {
   });
   if (getActiveDbBackend() === 'supabase') {
     await supabaseSaveDocumentsBatch(collectionPath, items);
-    notifyFirestoreStatus('online');
     notifyFirestoreQuota(false);
     return;
   }

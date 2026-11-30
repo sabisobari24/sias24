@@ -59,5 +59,10 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
         persistSession: true,
         autoRefreshToken: true,
       },
+      realtime: {
+        params: {
+          eventsPerSecond: 10,
+        },
+      },
     })
   : null;
