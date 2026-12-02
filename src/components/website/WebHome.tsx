@@ -34,7 +34,8 @@ import {
   Shield,
   Star,
   Lightbulb,
-  Zap
+  Zap,
+  Building2
 } from 'lucide-react';
 import { syncCollection } from '../../lib/firebase';
 import { INITIAL_WEB_CONTENT } from '../../data/initialWebContent';
@@ -193,6 +194,30 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
     bopExpense: 0,
     allocations: [],
   };
+  const liveAlumni = studentStats?.alumni ?? {
+    totalAlumni: 0,
+    negeriCount: 0,
+    swastaCount: 0,
+    otherCount: 0,
+    trackedCount: 0,
+    negeriPercentage: 0,
+    swastaPercentage: 0,
+    byLevel: {
+      smaNegeri: 0,
+      smaSwasta: 0,
+      smkNegeri: 0,
+      smkSwasta: 0,
+      maNegeri: 0,
+      maSwasta: 0,
+      lainnya: 0,
+    },
+    latestYear: new Date().getFullYear(),
+    yearlyBreakdown: [],
+  };
+  const alumniOtherPct =
+    liveAlumni.totalAlumni > 0
+      ? Math.max(0, 100 - liveAlumni.negeriPercentage - liveAlumni.swastaPercentage)
+      : 0;
 
   const formatRupiahFull = (val: number) => `Rp ${Math.round(val || 0).toLocaleString('id-ID')}`;
   const formatRupiahShort = (val: number) => {
@@ -1417,6 +1442,245 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
             </div>
           )}
         </div>
+      </motion.div>
+
+      {/* SECTION 3: GRAFIK KETERSERAPAN ALUMNI (SEKOLAH NEGERI & SWASTA) */}
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.05 }}
+        transition={{ duration: 0.35, ease: 'easeOut' }}
+        className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 md:p-8 shadow-sm text-left space-y-6"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bg-indigo-100 text-indigo-800 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                Tracer Study Alumni
+              </span>
+              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                {liveAlumni.totalAlumni > 0 ? `Lulusan s.d. ${liveAlumni.latestYear}` : 'Data Realtime'}
+              </span>
+            </div>
+            <h2 className="text-lg sm:text-xl font-black text-slate-800 flex items-center gap-2">
+              <GraduationCap className="w-5 h-5 text-indigo-600 shrink-0" />
+              <span>Grafik Keterserapan Alumni (Sekolah Negeri &amp; Swasta)</span>
+            </h2>
+            <p className="text-xs text-slate-500 font-medium">
+              Sebaran lulusan SMPN 50 Jakarta yang melanjutkan pendidikan ke Sekolah Negeri (SMA/SMK/MA) maupun Sekolah Swasta.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-indigo-50/70 border border-indigo-200/80 px-3 py-1.5 rounded-2xl shrink-0 self-start sm:self-auto">
+            <GraduationCap className="w-4 h-4 text-indigo-600 shrink-0" />
+            <span>Total Terdata: {liveAlumni.totalAlumni.toLocaleString('id-ID')} Alumni</span>
+          </div>
+        </div>
+
+        {liveAlumni.totalAlumni === 0 ? (
+          <div className="p-6 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-center space-y-1.5">
+            <GraduationCap className="w-9 h-9 text-slate-300 mx-auto" />
+            <p className="text-xs font-bold text-slate-600">Belum ada data tracking alumni yang dipublikasikan.</p>
+            <p className="text-[11px] text-slate-400 max-w-lg mx-auto">
+              Grafik keterserapan Sekolah Negeri dan Swasta akan tampil otomatis setelah Admin meluluskan siswa Kelas 9 atau memperbarui tracking alumni di Portal SIAS.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              {/* Left: Multi-Segment Doughnut & Negeri/Swasta Summary */}
+              <div className="lg:col-span-7 bg-gradient-to-br from-indigo-50/40 via-white to-emerald-50/30 rounded-2xl p-4 sm:p-6 border border-indigo-100/80 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-600">Rasio Keterserapan Lulusan</span>
+                  <span className="text-xs font-black text-emerald-700 bg-emerald-100/80 px-2.5 py-1 rounded-full border border-emerald-200">
+                    {liveAlumni.negeriPercentage}% Sekolah Negeri
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-5 p-4 bg-white rounded-2xl border border-slate-100">
+                  {/* Stacked Ring SVG */}
+                  <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center shrink-0">
+                    <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                      <path
+                        className="text-slate-100"
+                        strokeWidth="4"
+                        stroke="currentColor"
+                        fill="none"
+                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                      />
+                      {liveAlumni.negeriPercentage > 0 && (
+                        <path
+                          className="text-emerald-500 transition-all duration-700"
+                          strokeDasharray={`${liveAlumni.negeriPercentage}, 100`}
+                          strokeWidth="4"
+                          stroke="currentColor"
+                          fill="none"
+                          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                        />
+                      )}
+                      {liveAlumni.swastaPercentage > 0 && (
+                        <path
+                          className="text-amber-500 transition-all duration-700"
+                          strokeDasharray={`${liveAlumni.swastaPercentage}, 100`}
+                          strokeDashoffset={-liveAlumni.negeriPercentage}
+                          strokeWidth="4"
+                          stroke="currentColor"
+                          fill="none"
+                          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                        />
+                      )}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-2xl font-black text-slate-800 tabular-nums">{liveAlumni.totalAlumni}</span>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Alumni</span>
+                    </div>
+                  </div>
+
+                  {/* Negeri / Swasta / Lainnya Bars */}
+                  <div className="space-y-2.5 flex-1 w-full">
+                    <div className="p-2.5 bg-emerald-50/70 rounded-xl border border-emerald-100 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-3 h-3 rounded-full bg-emerald-500 shrink-0" />
+                          <span className="font-bold text-slate-700 truncate">Sekolah Negeri</span>
+                        </div>
+                        <span className="font-black text-emerald-800 shrink-0 ml-2 tabular-nums">
+                          {liveAlumni.negeriCount.toLocaleString('id-ID')} ({liveAlumni.negeriPercentage}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-white rounded-full overflow-hidden border border-emerald-100">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full transition-all duration-700"
+                          style={{ width: `${liveAlumni.negeriPercentage}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-amber-50/70 rounded-xl border border-amber-100 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-3 h-3 rounded-full bg-amber-500 shrink-0" />
+                          <span className="font-bold text-slate-700 truncate">Sekolah Swasta</span>
+                        </div>
+                        <span className="font-black text-amber-800 shrink-0 ml-2 tabular-nums">
+                          {liveAlumni.swastaCount.toLocaleString('id-ID')} ({liveAlumni.swastaPercentage}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-white rounded-full overflow-hidden border border-amber-100">
+                        <div
+                          className="h-full bg-amber-500 rounded-full transition-all duration-700"
+                          style={{ width: `${liveAlumni.swastaPercentage}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {liveAlumni.otherCount > 0 && (
+                      <div className="flex items-center justify-between text-xs p-2 bg-slate-50 rounded-xl border border-slate-200">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-3 h-3 rounded-full bg-slate-300 shrink-0" />
+                          <span className="font-bold text-slate-600 truncate">Lainnya / Belum Terdata</span>
+                        </div>
+                        <span className="font-black text-slate-600 shrink-0 ml-2 tabular-nums">
+                          {liveAlumni.otherCount.toLocaleString('id-ID')} ({alumniOtherPct}%)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Jenjang Lanjutan Breakdown */}
+              <div className="lg:col-span-5 space-y-3">
+                <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">
+                  Distribusi Jenjang Sekolah Lanjutan
+                </span>
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      label: 'SMA (Sekolah Menengah Atas)',
+                      negeri: liveAlumni.byLevel.smaNegeri,
+                      swasta: liveAlumni.byLevel.smaSwasta,
+                      icon: School,
+                      tone: 'bg-blue-50 text-blue-700 border-blue-200',
+                    },
+                    {
+                      label: 'SMK (Sekolah Menengah Kejuruan)',
+                      negeri: liveAlumni.byLevel.smkNegeri,
+                      swasta: liveAlumni.byLevel.smkSwasta,
+                      icon: Building2,
+                      tone: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+                    },
+                    {
+                      label: 'MA (Madrasah Aliyah)',
+                      negeri: liveAlumni.byLevel.maNegeri,
+                      swasta: liveAlumni.byLevel.maSwasta,
+                      icon: BookOpen,
+                      tone: 'bg-teal-50 text-teal-700 border-teal-200',
+                    },
+                  ].map((row) => {
+                    const rowTotal = row.negeri + row.swasta;
+                    const IconComp = row.icon;
+                    return (
+                      <div
+                        key={row.label}
+                        className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${row.tone}`}>
+                            <IconComp className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800 text-xs block truncate">{row.label}</span>
+                            <span className="text-[10px] text-slate-500 font-semibold">
+                              Negeri: <strong className="text-emerald-700">{row.negeri}</strong> &bull; Swasta:{' '}
+                              <strong className="text-amber-700">{row.swasta}</strong>
+                            </span>
+                          </div>
+                        </div>
+                        <span className="font-black text-slate-800 text-sm shrink-0 tabular-nums">
+                          {rowTotal}
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  {liveAlumni.byLevel.lainnya > 0 && (
+                    <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-600">Pondok Pesantren / Jalur Lainnya</span>
+                      <span className="font-black text-slate-700 tabular-nums">{liveAlumni.byLevel.lainnya} Alumni</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {liveAlumni.yearlyBreakdown.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">
+                  Rekap Angkatan Kelulusan
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {liveAlumni.yearlyBreakdown.map((yr) => (
+                    <div
+                      key={yr.year}
+                      className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <span className="font-black text-slate-800 block">Angkatan {yr.year}</span>
+                        <span className="text-[10px] text-slate-500 font-semibold">
+                          Negeri: <strong className="text-emerald-700">{yr.negeri}</strong> &bull; Swasta:{' '}
+                          <strong className="text-amber-700">{yr.swasta}</strong>
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-700 font-black tabular-nums">
+                        {yr.total}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </motion.div>
 
       {/* POPUP MODALS (PORTAL TO BODY AGAR TIDAK TERTUTUP HEADER / TAMPILAN LAIN) */}

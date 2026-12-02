@@ -1530,17 +1530,19 @@ export async function getPublicSchoolStats(): Promise<PublicSchoolStats> {
     if (stats) return stats;
   } else {
     try {
-      const [studentsList, classesList, teachersList, bosList] = await Promise.all([
+      const [studentsList, classesList, teachersList, bosList, alumniList] = await Promise.all([
         getCollectionDocs<any>('students'),
         getCollectionDocs<any>('classes'),
         getCollectionDocs<any>('teachers'),
         getCollectionDocs<any>('bos_bop_reports'),
+        getCollectionDocs<any>('alumni'),
       ]);
       return computePublicSchoolStats({
         rawStudents: studentsList,
         classes: classesList,
         teachersCount: teachersList.length,
         bosBopReports: bosList,
+        alumni: alumniList,
       });
     } catch (err) {
       console.warn('Error computing public stats from Firestore:', err);
@@ -1562,5 +1564,6 @@ export async function getPublicSchoolStats(): Promise<PublicSchoolStats> {
     classes: readLocalArray('siakad_classes'),
     teachersCount: readLocalArray('siakad_teachers').length,
     bosBopReports: readLocalArray('siakad_bos_bop_reports'),
+    alumni: readLocalArray('siakad_alumni'),
   });
 }

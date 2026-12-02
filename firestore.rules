@@ -88,6 +88,32 @@ service cloud.firestore {
         (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 250000 && isCleanText(data.avatarUrl)));
     }
 
+    function isValidAlumni(data) {
+      return data.keys().hasAll(['id', 'name', 'nisn', 'lastClass', 'graduationYear', 'destinationType']) &&
+        data.keys().hasOnly([
+          'id', 'studentId', 'name', 'nisn', 'gender', 'lastClass',
+          'graduationYear', 'phone', 'parentPhone', 'destinationType',
+          'destinationLevel', 'destinationSchool', 'majorOrProgram',
+          'statusLulus', 'notes', 'recordedBy', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 && isCleanText(data.id) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 150 && isCleanText(data.name) &&
+        data.nisn is string && data.nisn.size() <= 30 &&
+        data.lastClass is string && data.lastClass.size() <= 80 && isCleanText(data.lastClass) &&
+        data.graduationYear is number && data.graduationYear >= 2000 && data.graduationYear <= 2100 &&
+        data.destinationType in ['Negeri', 'Swasta', 'Belum Terdata'] &&
+        (!('destinationLevel' in data) || data.destinationLevel == null || data.destinationLevel in ['SMA', 'SMK', 'MA', 'Pondok Pesantren', 'Lainnya']) &&
+        (!('gender' in data) || data.gender == null || data.gender in ['Laki-laki', 'Perempuan', '']) &&
+        isSafeOptionalText(data, 'studentId', 128) &&
+        isSafeOptionalText(data, 'phone', 30) &&
+        isSafeOptionalText(data, 'parentPhone', 30) &&
+        isSafeOptionalText(data, 'destinationSchool', 180) &&
+        isSafeOptionalText(data, 'majorOrProgram', 120) &&
+        isSafeOptionalText(data, 'statusLulus', 30) &&
+        isSafeOptionalText(data, 'notes', 500) &&
+        isSafeOptionalText(data, 'recordedBy', 120);
+    }
+
     function isValidTeacher(data) {
       return data.keys().hasAll(['id', 'name', 'nip', 'role']) &&
         data.keys().hasOnly([
@@ -574,6 +600,13 @@ service cloud.firestore {
     match /admins/{adminId} {
       allow get: if isSignedIn();
       allow list, create, update, delete: if isAdmin();
+    }
+
+    // 19. Alumni Tracking & Lulusan Kelas 9
+    match /alumni/{alumniId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(alumniId) && isValidAlumni(incoming());
+      allow delete: if isValidId(alumniId);
     }
   }
 }

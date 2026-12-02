@@ -139,7 +139,7 @@ function invalidateCollectionCache(collection: string) {
       serverCache.delete(key);
     }
   }
-  if (collection === 'students' || collection === 'classes' || collection === 'teachers' || collection === 'bos_bop_reports') {
+  if (collection === 'students' || collection === 'classes' || collection === 'teachers' || collection === 'bos_bop_reports' || collection === 'alumni') {
     serverCache.delete('public::stats');
   }
 }
@@ -863,7 +863,7 @@ async function createApp() {
           ),
           pgPool.query(
             'SELECT collection_name, id, data FROM public.sias_documents WHERE collection_name = ANY($1::text[])',
-            [['classes', 'bos_bop_reports']]
+            [['classes', 'bos_bop_reports', 'alumni']]
           ),
           pgPool.query(
             "SELECT COUNT(*)::int AS cnt FROM public.sias_documents WHERE collection_name = 'teachers'"
@@ -884,11 +884,20 @@ async function createApp() {
 
         const classes: any[] = [];
         const bosBopReports: any[] = [];
+        const alumni: any[] = [];
         for (const row of metaRes.rows || []) {
           const payload = row.data && typeof row.data === 'object' ? row.data : {};
           const item = { ...payload, id: row.id };
           if (row.collection_name === 'classes') classes.push(item);
           else if (row.collection_name === 'bos_bop_reports') bosBopReports.push(item);
+          else if (row.collection_name === 'alumni') {
+            alumni.push({
+              id: row.id,
+              destinationType: payload.destinationType,
+              destinationLevel: payload.destinationLevel,
+              graduationYear: payload.graduationYear,
+            });
+          }
         }
 
         const teachersCount = Number(teacherCountRes.rows?.[0]?.cnt || 0);
@@ -897,6 +906,7 @@ async function createApp() {
           classes,
           teachersCount,
           bosBopReports,
+          alumni,
         });
       });
 

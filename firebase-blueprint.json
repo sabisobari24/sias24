@@ -327,6 +327,31 @@
         "memberIds": { "type": "array" }
       },
       "required": ["id", "memberIds"]
+    },
+    "Alumni": {
+      "title": "Alumni",
+      "description": "Data tracking alumni lulusan kelas 9 yang melanjutkan ke sekolah negeri atau swasta",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "name": { "type": "string" },
+        "nisn": { "type": "string" },
+        "gender": { "type": "string" },
+        "lastClass": { "type": "string" },
+        "graduationYear": { "type": "number" },
+        "phone": { "type": "string" },
+        "parentPhone": { "type": "string" },
+        "destinationType": { "type": "string", "enum": ["Negeri", "Swasta", "Belum Terdata"] },
+        "destinationLevel": { "type": "string", "enum": ["SMA", "SMK", "MA", "Pondok Pesantren", "Lainnya"] },
+        "destinationSchool": { "type": "string" },
+        "majorOrProgram": { "type": "string" },
+        "statusLulus": { "type": "string" },
+        "notes": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "nisn", "lastClass", "graduationYear", "destinationType", "destinationLevel", "destinationSchool"]
     }
   },
   "firestore": {
@@ -417,6 +442,10 @@
     "/student_permits/{id}": {
       "schema": "StudentPermitLog",
       "description": "Buku kendali izin siswa, toilet, keluar kelas dan pulang cepat"
+    },
+    "/alumni/{alumniId}": {
+      "schema": "Alumni",
+      "description": "Data tracking alumni kelas 9 dan keterserapan sekolah negeri maupun swasta"
     }
   }
 }

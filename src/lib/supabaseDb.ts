@@ -48,6 +48,7 @@ export const ALL_SIAS_COLLECTIONS = [
   'pkks_evidences',
   'pkks_assessments',
   'cbt_email_verifications',
+  'alumni',
 ] as const;
 
 const XL_COLLECTIONS = new Set<string>([
@@ -584,6 +585,7 @@ const PUBLIC_STATS_COLLECTIONS = new Set<string>([
   'classes',
   'teachers',
   'bos_bop_reports',
+  'alumni',
 ]);
 
 function emitPublicStatsDirty(col: string) {
@@ -1984,22 +1986,25 @@ export async function supabaseGetPublicSchoolStats(): Promise<PublicSchoolStats 
 
   try {
     const [grouped, teachersCount] = await Promise.all([
-      fetchCollectionGroup(['students', 'classes', 'bos_bop_reports']),
+      fetchCollectionGroup(['students', 'classes', 'bos_bop_reports', 'alumni']),
       supabaseGetCollectionCount('teachers'),
     ]);
     const deletedStudentIds = getLocalDeletedIds('students');
     const deletedClassIds = getLocalDeletedIds('classes');
     const deletedBosIds = getLocalDeletedIds('bos_bop_reports');
+    const deletedAlumniIds = getLocalDeletedIds('alumni');
 
     const rawStudents = (grouped.students || []).filter((s) => s && s.id && !deletedStudentIds.has(s.id));
     const classes = (grouped.classes || []).filter((c) => c && c.id && !deletedClassIds.has(c.id));
     const bosBopReports = (grouped.bos_bop_reports || []).filter((r) => r && r.id && !deletedBosIds.has(r.id));
+    const alumni = (grouped.alumni || []).filter((a) => a && a.id && !deletedAlumniIds.has(a.id));
 
     return computePublicSchoolStats({
       rawStudents,
       classes,
       teachersCount,
       bosBopReports,
+      alumni,
     });
   } catch (err) {
     console.warn('[Supabase] Public stats fetch failed:', formatSupabaseErrorMessage(err));

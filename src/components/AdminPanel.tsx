@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useId } from 'react';
-import { Student, Teacher, SchoolClass, ViolationType, StudentViolation, Attendance, CounselorNote, HomeroomNote, ParentMessage, ExamSchedule, ExamGrade, TeachingJournal, PendingRegistration, QuestionBank, StudentAchievement, StudentExamSubmission, SchoolTimeConfig, EcoWasteCategory, EcoWasteDeposit, EcoReward, EcoRedemption, EcoConfig, StudentPermitLog, StudentPermitType, PkksIndicator, PkksEvidenceItem, PkksAssessment } from '../types';
-import { Users, Shield, Plus, Edit2, Trash2, RefreshCw, BarChart2, BookOpen, AlertTriangle, FileText, Check, CheckCircle2, Award, Calendar, Link, Clock, Download, FileSpreadsheet, Upload, FileDown, Search, Database, Wifi, WifiOff, Save, ShieldCheck, Sliders, TrendingUp, UserCheck, Globe, FileCheck, Filter, X, GraduationCap, CreditCard, QrCode, Zap, ChevronDown, Leaf, Recycle, Crown, Printer, DoorOpen, Eye, Image as ImageIcon, Video, ClipboardCheck } from 'lucide-react';
+import { Student, Teacher, SchoolClass, ViolationType, StudentViolation, Attendance, CounselorNote, HomeroomNote, ParentMessage, ExamSchedule, ExamGrade, TeachingJournal, PendingRegistration, QuestionBank, StudentAchievement, StudentExamSubmission, SchoolTimeConfig, EcoWasteCategory, EcoWasteDeposit, EcoReward, EcoRedemption, EcoConfig, StudentPermitLog, StudentPermitType, PkksIndicator, PkksEvidenceItem, PkksAssessment, AlumniRecord, AlumniDestinationType, AlumniDestinationLevel } from '../types';
+import { Users, Shield, Plus, Edit2, Trash2, RefreshCw, BarChart2, BookOpen, AlertTriangle, FileText, Check, CheckCircle2, Award, Calendar, Link, Clock, Download, FileSpreadsheet, Upload, FileDown, Search, Database, Wifi, WifiOff, Save, ShieldCheck, Sliders, TrendingUp, UserCheck, Globe, FileCheck, Filter, X, GraduationCap, CreditCard, QrCode, Zap, ChevronDown, Leaf, Recycle, Crown, Printer, DoorOpen, Image as ImageIcon } from 'lucide-react';
 import { downloadExcel, parseExcel } from '../utils/excelExport';
 import { printHTML, printTablePDF, printCertificate } from '../utils/printHelper';
 import { downloadDocx } from '../utils/docxExport';
@@ -18,8 +18,8 @@ import StudentPermitMonitoringPanel from './common/StudentPermitMonitoringPanel'
 import ExamCardGeneratorModal from './common/ExamCardGeneratorModal';
 import AdminPelatihPanel from './admin/AdminPelatihPanel';
 import AdminOrangTuaPanel from './admin/AdminOrangTuaPanel';
+import AdminAlumniPanel from './admin/AdminAlumniPanel';
 import AdminPkksPanel from './pkks/AdminPkksPanel';
-import PkksMediaPreviewModal, { getYouTubeThumbnailUrl } from './pkks/PkksMediaPreviewModal';
 import { printBatchStudentCards } from '../utils/qrHelper';
 import {
   syncCollection,
@@ -77,8 +77,8 @@ interface AdminPanelProps {
   headmasterName: string;
   headmasterLogoRight?: string;
   onUpdateHeadmasterName: (name: string, logoLeft?: string, logoRight?: string, extraFields?: any) => void;
-  activeTabOverride?: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | null;
-  onTabChange?: (tab: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks') => void;
+  activeTabOverride?: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni' | null;
+  onTabChange?: (tab: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni') => void;
   onSwitchRole?: (role: 'admin' | 'guru' | 'wali_kelas' | 'bk' | 'piket' | 'guru_wali' | 'tendik' | 'pengawas', userObj?: Teacher) => void;
   studentAchievements?: StudentAchievement[];
   onAddStudentAchievement?: (ach: Omit<StudentAchievement, 'id'>) => void;
@@ -137,6 +137,20 @@ interface AdminPanelProps {
   onResetDefaultPkksIndicators?: () => Promise<void>;
   onSavePkksEvidence?: (ev: PkksEvidenceItem) => Promise<void>;
   onDeletePkksEvidence?: (id: string) => Promise<void>;
+
+  // Alumni Tracking & Lulusan Kelas 9 Props
+  alumni?: AlumniRecord[];
+  onSaveAlumni?: (record: AlumniRecord) => Promise<void> | void;
+  onSaveAlumniBatch?: (records: AlumniRecord[]) => Promise<void> | void;
+  onDeleteAlumni?: (id: string) => Promise<void> | void;
+  onGraduateStudentsToAlumni?: (params: {
+    studentIds: string[];
+    graduationYear: number;
+    defaultDestinationType: AlumniDestinationType;
+    defaultDestinationLevel: AlumniDestinationLevel;
+    defaultDestinationSchool?: string;
+    notes?: string;
+  }) => Promise<number>;
 }
 
 export default function AdminPanel({
@@ -229,10 +243,15 @@ export default function AdminPanel({
   onResetDefaultPkksIndicators,
   onSavePkksEvidence,
   onDeletePkksEvidence,
+  alumni = [],
+  onSaveAlumni,
+  onSaveAlumniBatch,
+  onDeleteAlumni,
+  onGraduateStudentsToAlumni,
 }: AdminPanelProps) {
-  const [internalActiveTab, setInternalActiveTab] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks'>('ringkasan');
+  const [internalActiveTab, setInternalActiveTab] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni'>('ringkasan');
   const activeTab = activeTabOverride ? activeTabOverride : internalActiveTab;
-  const setActiveTab = (tab: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks') => {
+  const setActiveTab = (tab: 'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni') => {
     setInternalActiveTab(tab);
     if (onTabChange) onTabChange(tab);
   };
@@ -251,8 +270,6 @@ export default function AdminPanel({
   const [isRefreshingReg, setIsRefreshingReg] = useState(false);
   const [processingRegId, setProcessingRegId] = useState<string | null>(null);
   const [isApprovingAll, setIsApprovingAll] = useState(false);
-  const [dashboardPreviewEvidence, setDashboardPreviewEvidence] = useState<PkksEvidenceItem | null>(null);
-  const [pkksTargetSubTab, setPkksTargetSubTab] = useState<'bukti-dukung' | 'preview' | 'indikator' | 'rekap'>('bukti-dukung');
 
   // Database Backend States
   const activeDbBackend = getActiveDbBackend();
@@ -2371,7 +2388,7 @@ export default function AdminPanel({
                     }}
                     defaultValue=""
                   >
-                    <option value="" disabled className="text-slate-400">-- Pilih Akses Simulasi --</option>
+                    <option value="" disabled className="text-slate-400">-- Pilih Akses Sebagai --</option>
                     <optgroup label="Peran Guru Mapel">
                       {teachers.filter(t => t.roles?.includes('guru') || t.role === 'guru').map(t => (
                         <option key={`guru:${t.id}`} value={`guru:${t.id}`}>Guru Mapel: {t.name}</option>
@@ -2541,139 +2558,6 @@ export default function AdminPanel({
                   })}
                 </div>
               </div>
-            </div>
-
-            {/* Preview Bukti Dukung EKKS Terbaru di Dashboard Admin */}
-            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center shrink-0">
-                    <ClipboardCheck className="w-5 h-5" />
-                  </div>
-                  <div className="text-left">
-                    <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                      <span>Preview Bukti Dukung EKKS</span>
-                      <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 tabular-nums">
-                        {pkksEvidences.length} Berkas
-                      </span>
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Lihat kembali dokumen, gambar, atau video bukti dukung Evaluasi Kinerja Kepala Sekolah (EKKS) yang sudah diunggah.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPkksTargetSubTab('preview');
-                      setActiveTab('kelola-pkks');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Lihat Semua Preview</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPkksTargetSubTab('bukti-dukung');
-                      setActiveTab('kelola-pkks');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Baru</span>
-                  </button>
-                </div>
-              </div>
-
-              {pkksEvidences.length === 0 ? (
-                <div className="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-6 text-center space-y-2">
-                  <p className="text-xs font-semibold text-slate-500">
-                    Belum ada dokumen atau media bukti dukung EKKS yang diunggah.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPkksTargetSubTab('bukti-dukung');
-                      setActiveTab('kelola-pkks');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-indigo-600 text-xs font-bold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Unggah Bukti Dukung Pertama</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {[...pkksEvidences]
-                    .sort((a, b) => new Date(b.uploadedAt || 0).getTime() - new Date(a.uploadedAt || 0).getTime())
-                    .slice(0, 6)
-                    .map((ev) => {
-                      const ytThumb = ev.type === 'video' ? getYouTubeThumbnailUrl(ev.url) : null;
-                      return (
-                        <div
-                          key={ev.id}
-                          className="border border-slate-200/90 rounded-xl p-3 bg-slate-50/50 hover:bg-white hover:border-indigo-300 transition-all flex items-center gap-3 group"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setDashboardPreviewEvidence(ev)}
-                            className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-white flex items-center justify-center cursor-pointer"
-                            title="Klik untuk Preview"
-                          >
-                            {ev.type === 'gambar' ? (
-                              <img
-                                src={getHighResMediaUrl(ev.url)}
-                                alt={ev.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : ev.type === 'video' && ytThumb ? (
-                              <img src={ytThumb} alt={ev.title} className="w-full h-full object-cover" />
-                            ) : ev.type === 'dokumen' ? (
-                              <FileText className="w-6 h-6 text-blue-600" />
-                            ) : (
-                              <Video className="w-6 h-6 text-rose-600" />
-                            )}
-                          </button>
-
-                          <div className="min-w-0 flex-1 text-left">
-                            <div className="flex items-center gap-1.5 mb-0.5">
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-slate-900 text-white font-mono">
-                                {ev.subCode}
-                              </span>
-                              <span className="text-[10px] font-bold text-slate-500">
-                                {ev.quarter} &bull; {ev.year}
-                              </span>
-                            </div>
-                            <p className="text-xs font-bold text-slate-800 truncate">{ev.title}</p>
-                            <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                              {ev.type === 'dokumen' ? 'Dokumen' : ev.type === 'gambar' ? 'Gambar' : 'Video'} &bull;{' '}
-                              {new Date(ev.uploadedAt).toLocaleDateString('id-ID', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })}
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setDashboardPreviewEvidence(ev)}
-                            className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                            title="Preview Bukti Dukung"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Preview</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
             </div>
 
             {/* Download & Export Section */}
@@ -6861,7 +6745,6 @@ export default function AdminPanel({
             assessments={pkksAssessments}
             adminName={adminName}
             headmasterName={headmasterName}
-            initialSubTab={pkksTargetSubTab}
             onSaveIndicator={async (ind) => {
               if (onSavePkksIndicator) await onSavePkksIndicator(ind);
             }}
@@ -6876,6 +6759,30 @@ export default function AdminPanel({
             }}
             onDeleteEvidence={async (id) => {
               if (onDeletePkksEvidence) await onDeletePkksEvidence(id);
+            }}
+          />
+        )}
+
+        {/* Tab Kelola Alumni */}
+        {activeTab === 'alumni' && (
+          <AdminAlumniPanel
+            alumni={alumni}
+            students={students}
+            classes={classes}
+            adminName={adminName}
+            headmasterName={headmasterName}
+            onSaveAlumni={async (record) => {
+              if (onSaveAlumni) await onSaveAlumni(record);
+            }}
+            onSaveAlumniBatch={async (records) => {
+              if (onSaveAlumniBatch) await onSaveAlumniBatch(records);
+            }}
+            onDeleteAlumni={async (id) => {
+              if (onDeleteAlumni) await onDeleteAlumni(id);
+            }}
+            onGraduateStudentsToAlumni={async (params) => {
+              if (onGraduateStudentsToAlumni) return await onGraduateStudentsToAlumni(params);
+              return 0;
             }}
           />
         )}
@@ -6944,11 +6851,6 @@ export default function AdminPanel({
         confirmText={confirmModal.confirmText}
         onConfirm={confirmModal.onConfirm}
         onCancel={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
-      />
-
-      <PkksMediaPreviewModal
-        item={dashboardPreviewEvidence}
-        onClose={() => setDashboardPreviewEvidence(null)}
       />
     </div>
   );

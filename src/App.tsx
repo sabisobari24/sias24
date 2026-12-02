@@ -127,7 +127,10 @@ import {
   StudentPermitType,
   PkksIndicator,
   PkksEvidenceItem,
-  PkksAssessment
+  PkksAssessment,
+  AlumniRecord,
+  AlumniDestinationType,
+  AlumniDestinationLevel
 } from './types';
 
 import {
@@ -896,7 +899,7 @@ export default function App({ initialMode }: AppProps = {}) {
   const [isStudentsRosterSynced, setIsStudentsRosterSynced] = useState(false);
   const lastPublicStatsFetchAtRef = useRef<number>(0);
 
-  const [adminTabOverride, setAdminTabOverride] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | null>(null);
+  const [adminTabOverride, setAdminTabOverride] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni' | null>(null);
 
   const [siswaTab, setSiswaTab] = useState<'profil' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'elearning' | 'eco-tiket'>('profil');
   const [orangTuaTab, setOrangTuaTab] = useState<'profil' | 'absensi' | 'pelanggaran' | 'catatan' | 'komunikasi'>('profil');
@@ -910,6 +913,13 @@ export default function App({ initialMode }: AppProps = {}) {
   const [pkksIndicators, setPkksIndicators] = useState<PkksIndicator[]>(INITIAL_PKKS_INDICATORS);
   const [pkksEvidences, setPkksEvidences] = useState<PkksEvidenceItem[]>([]);
   const [pkksAssessments, setPkksAssessments] = useState<PkksAssessment[]>([]);
+  const [alumni, setAlumni] = useState<AlumniRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('siakad_alumni');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -1527,6 +1537,7 @@ export default function App({ initialMode }: AppProps = {}) {
     ]);
     const hasStaffOrRegRoster = isRegisterModalOpen || Boolean(activeRole && STAFF_ROLES_SET.has(activeRole));
     const hasBosSync = activeRole === 'admin' || activeRole === 'tendik';
+    const hasAlumniSync = activeRole === 'admin';
 
     if (hasStaffOrRegRoster && (isStudentsRosterSynced || students.length > 0)) {
       const liveStats = computePublicSchoolStats({
@@ -1534,14 +1545,13 @@ export default function App({ initialMode }: AppProps = {}) {
         classes,
         teachersCount: teachers.length,
         bosBopReports: hasBosSync ? bosBopReports : [],
+        alumni: hasAlumniSync ? alumni : [],
       });
-      if (!hasBosSync && publicSchoolStats?.bosBop) {
-        return {
-          ...liveStats,
-          bosBop: publicSchoolStats.bosBop,
-        };
-      }
-      return liveStats;
+      return {
+        ...liveStats,
+        ...(!hasBosSync && publicSchoolStats?.bosBop ? { bosBop: publicSchoolStats.bosBop } : {}),
+        ...(!hasAlumniSync && publicSchoolStats?.alumni ? { alumni: publicSchoolStats.alumni } : {}),
+      };
     }
 
     if (publicSchoolStats) {
@@ -1557,8 +1567,9 @@ export default function App({ initialMode }: AppProps = {}) {
       classes,
       teachersCount: teachers.length,
       bosBopReports: hasBosSync ? bosBopReports : [],
+      alumni: hasAlumniSync ? alumni : [],
     });
-  }, [isRegisterModalOpen, activeRole, isStudentsRosterSynced, students, classes, teachers.length, bosBopReports, publicSchoolStats]);
+  }, [isRegisterModalOpen, activeRole, isStudentsRosterSynced, students, classes, teachers.length, bosBopReports, alumni, publicSchoolStats]);
 
   useEffect(() => {
     const isAdminOrTendik = activeRole === 'admin' || activeRole === 'tendik';
@@ -2114,6 +2125,20 @@ export default function App({ initialMode }: AppProps = {}) {
       );
     }
 
+    if (isAdmin) {
+      registerCleanup(
+        syncCollection<AlumniRecord>(
+          'alumni',
+          (data) => {
+            const list = data || [];
+            setAlumni(list);
+            safeLocalStorageSet('siakad_alumni', JSON.stringify(list));
+          },
+          []
+        )
+      );
+    }
+
     // One-time legacy dummy cleanup executed ONLY when Admin logs in (never on student/parent public loads)
     if (isAdmin && typeof window !== 'undefined' && localStorage.getItem('siakad_dummy_purged_v2') !== 'true') {
       safeLocalStorageSet('siakad_dummy_purged_v2', 'true');
@@ -2219,6 +2244,102 @@ export default function App({ initialMode }: AppProps = {}) {
     items.forEach((a) => map.set(a.id, a));
     setPkksAssessments(Array.from(map.values()));
     await saveDocumentsBatch('pkks_assessments', items);
+  };
+
+  // Alumni Tracking & Grade 9 Graduation Handlers
+  const handleSaveAlumni = async (record: AlumniRecord) => {
+    setAlumni((prev) => {
+      const next = [record, ...prev.filter((x) => x.id !== record.id)];
+      safeLocalStorageSet('siakad_alumni', JSON.stringify(next));
+      return next;
+    });
+    await saveDocument('alumni', record.id, record);
+    void refreshPublicSchoolStats(true);
+  };
+
+  const handleSaveAlumniBatch = async (records: AlumniRecord[]) => {
+    if (!records || records.length === 0) return;
+    setAlumni((prev) => {
+      const map = new Map<string, AlumniRecord>();
+      prev.forEach((x) => map.set(x.id, x));
+      records.forEach((r) => map.set(r.id, r));
+      const next = Array.from(map.values());
+      safeLocalStorageSet('siakad_alumni', JSON.stringify(next));
+      return next;
+    });
+    await saveDocumentsBatch('alumni', records);
+    void refreshPublicSchoolStats(true);
+  };
+
+  const handleDeleteAlumni = async (id: string) => {
+    setAlumni((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      safeLocalStorageSet('siakad_alumni', JSON.stringify(next));
+      return next;
+    });
+    await deleteDocument('alumni', id);
+    void refreshPublicSchoolStats(true);
+  };
+
+  const handleGraduateStudentsToAlumni = async (params: {
+    studentIds: string[];
+    graduationYear: number;
+    defaultDestinationType: AlumniDestinationType;
+    defaultDestinationLevel: AlumniDestinationLevel;
+    defaultDestinationSchool?: string;
+    notes?: string;
+  }): Promise<number> => {
+    const targetIdSet = new Set(params.studentIds || []);
+    const selectedStudents = students.filter((s) => targetIdSet.has(s.id));
+    if (selectedStudents.length === 0) return 0;
+
+    const gradYear = Number(params.graduationYear) || new Date().getFullYear();
+    const nowIso = new Date().toISOString();
+    const newAlumniRecords: AlumniRecord[] = selectedStudents.map((s) => ({
+      id: `alm-${(s.nisn || s.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${gradYear}`,
+      studentId: s.id,
+      name: s.name,
+      nisn: s.nisn || '-',
+      gender: s.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
+      lastClass: getSchoolClassName(s.classId, classes),
+      graduationYear: gradYear,
+      phone: s.phone || '',
+      parentPhone: s.parentPhone || '',
+      destinationType: params.defaultDestinationType,
+      destinationLevel: params.defaultDestinationLevel,
+      destinationSchool:
+        params.defaultDestinationSchool?.trim() ||
+        (params.defaultDestinationType === 'Belum Terdata' ? 'Belum Mengisi Sekolah Lanjutan' : '-'),
+      statusLulus: 'Lulus',
+      notes: params.notes?.trim() || `Dinyatakan Lulus Tahun ${gradYear}`,
+      recordedBy: activeUser?.name || 'Administrator',
+      updatedAt: nowIso,
+    }));
+
+    // 1. Save graduated alumni records cleanly first
+    await saveDocumentsBatch('alumni', newAlumniRecords);
+    setAlumni((prev) => {
+      const map = new Map<string, AlumniRecord>();
+      prev.forEach((a) => map.set(a.id, a));
+      newAlumniRecords.forEach((a) => map.set(a.id, a));
+      const next = Array.from(map.values());
+      safeLocalStorageSet('siakad_alumni', JSON.stringify(next));
+      return next;
+    });
+
+    // 2. Remove graduated students from active students roster so Beranda & SIAS stay synchronized
+    const movedStudentIds = selectedStudents.map((s) => s.id);
+    movedStudentIds.forEach((sid) => trackDeletedId('students', sid));
+    setStudents((prev) => {
+      const movedSet = new Set(movedStudentIds);
+      const next = prev.filter((s) => !movedSet.has(s.id));
+      safeLocalStorageSet('siakad_students', JSON.stringify(next));
+      return next;
+    });
+    await deleteDocumentsBatch('students', movedStudentIds);
+    void refreshPublicSchoolStats(true);
+
+    return newAlumniRecords.length;
   };
 
   // Database preservation: Students and classes are managed strictly by Admin without auto-mutation
@@ -4053,7 +4174,7 @@ export default function App({ initialMode }: AppProps = {}) {
       'bimbingan_journals', 'bimbingan_schedules', 'pending_registrations',
       'student_achievements', 'elearning_materials', 'elearning_progress',
       'pemberkasan_schedules', 'nomor_surat', 'inventory_items', 'inventory_loans',
-      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits'
+      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni'
     ];
     await clearAllCollections(collections);
 
@@ -4078,6 +4199,7 @@ export default function App({ initialMode }: AppProps = {}) {
     safeLocalStorageSet('siakad_bimbingan_journals', JSON.stringify([]));
     safeLocalStorageSet('siakad_bimbingan_schedules', JSON.stringify([]));
     safeLocalStorageSet('siakad_pending_registrations', JSON.stringify([]));
+    safeLocalStorageSet('siakad_alumni', JSON.stringify([]));
 
     await syncTable('siakad_violation_types', INITIAL_VIOLATION_TYPES);
     await syncTable('siakad_teachers', preservedAdmin);
@@ -4101,7 +4223,7 @@ export default function App({ initialMode }: AppProps = {}) {
       'bimbingan_journals', 'bimbingan_schedules', 'pending_registrations',
       'student_achievements', 'elearning_materials', 'elearning_progress',
       'pemberkasan_schedules', 'nomor_surat', 'inventory_items', 'inventory_loans',
-      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits'
+      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni'
     ];
     await clearAllCollections(collections);
 
@@ -4121,6 +4243,7 @@ export default function App({ initialMode }: AppProps = {}) {
     safeLocalStorageSet('siakad_bimbingan_schedules', JSON.stringify([]));
     safeLocalStorageSet('siakad_pending_registrations', JSON.stringify([]));
     safeLocalStorageSet('siakad_student_achievements', JSON.stringify([]));
+    safeLocalStorageSet('siakad_alumni', JSON.stringify([]));
 
     await syncTable('siakad_teachers', finalAdminTeachers);
     handleUpdateHeadmasterName('Dra. Hj. Endah Purwani, M.M.');
@@ -5303,7 +5426,7 @@ export default function App({ initialMode }: AppProps = {}) {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between px-1">
                       <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Menu Administrasi</h3>
-                      <span className="text-[9px] font-bold text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded-full border border-purple-100">15 Menu</span>
+                      <span className="text-[9px] font-bold text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded-full border border-purple-100">16 Menu</span>
                     </div>
                     <div className="max-h-[calc(100vh-280px)] overflow-y-auto pr-1 space-y-1.5 scrollbar-thin">
                       <button
@@ -5364,6 +5487,18 @@ export default function App({ initialMode }: AppProps = {}) {
                       >
                         <Users className="w-4 h-4 shrink-0 text-orange-500" />
                         <span className="truncate">Data Orang Tua</span>
+                      </button>
+
+                      <button
+                        onClick={() => setAdminTabOverride('alumni')}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border ${
+                          adminTabOverride === 'alumni'
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-100'
+                            : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-50 hover:text-slate-900 cursor-pointer'
+                        }`}
+                      >
+                        <GraduationCap className={`w-4 h-4 shrink-0 ${adminTabOverride === 'alumni' ? 'text-white' : 'text-indigo-500'}`} />
+                        <span className="truncate">Kelola Alumni</span>
                       </button>
 
                       <button
@@ -5887,6 +6022,7 @@ export default function App({ initialMode }: AppProps = {}) {
                         adminTabOverride === 'guru' ? 'Data Guru & Tenaga Kependidikan' :
                         adminTabOverride === 'pelatih' ? 'Data Pelatih & Ekskul' :
                         adminTabOverride === 'orang-tua' ? 'Data Orang Tua Murid' :
+                        adminTabOverride === 'alumni' ? 'Kelola Data Alumni & Tracking Lulusan' :
                         adminTabOverride === 'database-settings' ? 'Kelas & Pengaturan Database' :
                         adminTabOverride === 'setting-cbt' ? 'Computare Base Test (CBT)' :
                         adminTabOverride === 'validasi-akun' ? 'Validasi Akun Baru' :
@@ -5963,6 +6099,7 @@ export default function App({ initialMode }: AppProps = {}) {
                           adminTabOverride === 'database-settings' ? 'Struktur Rombel, Mata Pelajaran & Backup Data' :
                           adminTabOverride === 'guru' ? 'Master Data Tenaga Pendidik & Akses SIAS' :
                           adminTabOverride === 'siswa' ? 'Master Data Siswa & Distribusi Kelas' :
+                          adminTabOverride === 'alumni' ? 'Pelulusan Siswa Kelas 9 & Tracking Keterserapan Sekolah Negeri / Swasta' :
                           'Basis data sinkron terpadu'
                         ) : activeRole === 'pengawas' ? (
                           'Evaluasi Kinerja Kepala Sekolah, Tinjauan Bukti Dukung & Umpan Balik Triwulan'
@@ -6265,6 +6402,11 @@ export default function App({ initialMode }: AppProps = {}) {
                         onResetDefaultPkksIndicators={handleResetDefaultPkksIndicators}
                         onSavePkksEvidence={handleSavePkksEvidence}
                         onDeletePkksEvidence={handleDeletePkksEvidence}
+                        alumni={alumni}
+                        onSaveAlumni={handleSaveAlumni}
+                        onSaveAlumniBatch={handleSaveAlumniBatch}
+                        onDeleteAlumni={handleDeleteAlumni}
+                        onGraduateStudentsToAlumni={handleGraduateStudentsToAlumni}
                       />
                     ) : (
                       <>
@@ -6594,6 +6736,11 @@ export default function App({ initialMode }: AppProps = {}) {
                             onResetDefaultPkksIndicators={handleResetDefaultPkksIndicators}
                             onSavePkksEvidence={handleSavePkksEvidence}
                             onDeletePkksEvidence={handleDeletePkksEvidence}
+                            alumni={alumni}
+                            onSaveAlumni={handleSaveAlumni}
+                            onSaveAlumniBatch={handleSaveAlumniBatch}
+                            onDeleteAlumni={handleDeleteAlumni}
+                            onGraduateStudentsToAlumni={handleGraduateStudentsToAlumni}
                             onSwitchRole={(role, userObj) => {
                               setActiveRole(role as UserRole);
                               if (userObj) {
@@ -6765,6 +6912,7 @@ export default function App({ initialMode }: AppProps = {}) {
           activeRole === 'admin' ? [
             { id: 'ringkasan', label: 'Statistik', icon: TrendingUp },
             { id: 'siswa', label: 'Data Siswa', icon: Users },
+            { id: 'alumni', label: 'Kelola Alumni', icon: GraduationCap },
             { id: 'guru', label: 'Data Guru', icon: Shield },
             { id: 'izin-siswa', label: 'Izin Siswa & Toilet', icon: DoorOpen },
             { id: 'eco-tiket', label: 'ECo-Tiket', icon: Leaf },

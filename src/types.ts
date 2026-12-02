@@ -723,3 +723,29 @@ export interface PkksAssessment {
   updatedAt: string;
 }
 
+// ==========================================
+// Alumni Tracking & Lulusan Kelas 9
+// ==========================================
+export type AlumniDestinationType = 'Negeri' | 'Swasta' | 'Belum Terdata';
+export type AlumniDestinationLevel = 'SMA' | 'SMK' | 'MA' | 'Pondok Pesantren' | 'Lainnya';
+
+export interface AlumniRecord {
+  id: string;
+  studentId?: string;
+  name: string;
+  nisn: string;
+  gender: 'Laki-laki' | 'Perempuan' | '';
+  lastClass: string;
+  graduationYear: number;
+  phone?: string;
+  parentPhone?: string;
+  destinationType: AlumniDestinationType;
+  destinationLevel: AlumniDestinationLevel;
+  destinationSchool: string;
+  majorOrProgram?: string;
+  statusLulus: 'Lulus';
+  notes?: string;
+  recordedBy?: string;
+  updatedAt?: string;
+}
+
