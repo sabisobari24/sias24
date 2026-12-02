@@ -1,6 +1,7 @@
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured, isSupabaseSecretKeyConfigured } from './supabase';
 import { safeLocalStorageSet, safeLocalStorageGet } from '../utils/storageHelper';
+import { computePublicSchoolStats, PublicSchoolStats } from '../utils/schoolStatsHelper';
 
 const TABLE_NAME = 'sias_documents';
 
@@ -578,12 +579,27 @@ function extractStudentIdsHint(docs: Array<Record<string, any> | null | undefine
   return Array.from(keys).filter(Boolean).slice(0, 20);
 }
 
+const PUBLIC_STATS_COLLECTIONS = new Set<string>([
+  'students',
+  'classes',
+  'teachers',
+  'bos_bop_reports',
+]);
+
+function emitPublicStatsDirty(col: string) {
+  if (!PUBLIC_STATS_COLLECTIONS.has(col)) return;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('siakad_public_stats_dirty', { detail: { col } }));
+  }
+}
+
 function broadcastSyncMutation(
   col: string,
   ids: string[],
   action: 'upsert' | 'delete',
   studentIds: string[] = []
 ) {
+  emitPublicStatsDirty(col);
   if (!broadcastChannel || !broadcastSubscribed) return;
   try {
     void broadcastChannel.send({
@@ -629,6 +645,10 @@ function ensureBroadcastRealtimeSubscription() {
         ? payload.studentIds.map(String)
         : [];
       if (!col) return;
+
+      if (PUBLIC_STATS_COLLECTIONS.has(col)) {
+        emitPublicStatsDirty(col);
+      }
 
       const isStaff = Boolean(activeClientRole && STAFF_REALTIME_ROLES.has(activeClientRole));
 
@@ -733,6 +753,7 @@ function ensureSharedRealtimeSubscription() {
           const singleKey = `${colName}::${docId}`;
           singleDocListeners.get(singleKey)?.forEach((cb) => cb(null));
           notifyCollectionSubscribers(colName);
+          emitPublicStatsDirty(colName);
           return;
         }
 
@@ -783,6 +804,7 @@ function ensureSharedRealtimeSubscription() {
                 if (isRecentLocalWrite(colName, docId) && map!.has(docId)) return;
                 map!.set(docId, { ...freshData, id: docId });
                 notifyCollectionSubscribers(colName);
+                emitPublicStatsDirty(colName);
               } catch {
                 /* ignore realtime fetch retry failure */
               }
@@ -794,6 +816,7 @@ function ensureSharedRealtimeSubscription() {
         const docData = { ...parsedData, id: docId };
         map.set(docId, docData);
         notifyCollectionSubscribers(colName);
+        emitPublicStatsDirty(colName);
       }
     )
     .subscribe((status) => {
@@ -1935,6 +1958,52 @@ export async function supabaseGetCollectionCount(collectionPath: string): Promis
     return typeof count === 'number' ? count : 0;
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export async function supabaseGetPublicSchoolStats(): Promise<PublicSchoolStats | null> {
+  if (!supabase || isSupabaseSecretKeyConfigured()) return null;
+
+  if (await ensurePoolerReady()) {
+    try {
+      const resp = await callPoolerApi<{ stats?: PublicSchoolStats }>(
+        '/api/db/public-stats',
+        'GET',
+        undefined,
+        12000
+      );
+      if (resp?.stats && typeof resp.stats.totalStudents === 'number') {
+        return resp.stats;
+      }
+    } catch (err) {
+      if (!(err instanceof PoolerUnavailableError)) {
+        console.warn('[Pooler] Public stats fallback to REST:', err);
+      }
+    }
+  }
+
+  try {
+    const [grouped, teachersCount] = await Promise.all([
+      fetchCollectionGroup(['students', 'classes', 'bos_bop_reports']),
+      supabaseGetCollectionCount('teachers'),
+    ]);
+    const deletedStudentIds = getLocalDeletedIds('students');
+    const deletedClassIds = getLocalDeletedIds('classes');
+    const deletedBosIds = getLocalDeletedIds('bos_bop_reports');
+
+    const rawStudents = (grouped.students || []).filter((s) => s && s.id && !deletedStudentIds.has(s.id));
+    const classes = (grouped.classes || []).filter((c) => c && c.id && !deletedClassIds.has(c.id));
+    const bosBopReports = (grouped.bos_bop_reports || []).filter((r) => r && r.id && !deletedBosIds.has(r.id));
+
+    return computePublicSchoolStats({
+      rawStudents,
+      classes,
+      teachersCount,
+      bosBopReports,
+    });
+  } catch (err) {
+    console.warn('[Supabase] Public stats fetch failed:', formatSupabaseErrorMessage(err));
+    return null;
   }
 }
 

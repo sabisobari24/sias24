@@ -43,6 +43,7 @@ import { WebVisionPillar, PkksIndicator, PkksAssessment } from '../../types';
 import FormattedText, { stripHtmlToText } from '../common/FormattedText';
 import { getYouTubeEmbedUrl } from '../../utils/mediaHelper';
 import { getHighResMediaUrl } from '../../utils/imageHelper';
+import { PublicSchoolStats } from '../../utils/schoolStatsHelper';
 import PkksQuarterChart from '../pkks/PkksQuarterChart';
 
 function renderPillarIcon(iconName?: string) {
@@ -125,6 +126,7 @@ interface WebHomeProps {
   onNavigateToTab: (tab: string) => void;
   totalStudents: number;
   totalTeachers: number;
+  studentStats?: PublicSchoolStats;
   teachers?: any[];
   syncedWebContent?: any;
 }
@@ -134,18 +136,18 @@ function AnimatedCounter({ value, duration = 800 }: { value: number; duration?: 
   const hasAnimatedRef = useRef(false);
 
   useEffect(() => {
-    if (hasAnimatedRef.current) {
-      setCount(value);
-      return;
-    }
-    hasAnimatedRef.current = true;
-    let startTimestamp: number | null = null;
-    const startValue = Math.max(0, Math.floor(value * 0.7)); // Subtle count-up from 70% to prevent layout jumping
-    const endValue = value;
+    const endValue = Math.max(0, Number(value) || 0);
     if (endValue === 0) {
       setCount(0);
       return;
     }
+    if (hasAnimatedRef.current) {
+      setCount(endValue);
+      return;
+    }
+    hasAnimatedRef.current = true;
+    let startTimestamp: number | null = null;
+    const startValue = Math.max(0, Math.floor(endValue * 0.7)); // Subtle count-up from 70% to prevent layout jumping
 
     const step = (timestamp: number) => {
       if (!startTimestamp) startTimestamp = timestamp;
@@ -168,7 +170,40 @@ function AnimatedCounter({ value, duration = 800 }: { value: number; duration?: 
   return <>{count.toLocaleString('id-ID')}</>;
 }
 
-export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers, teachers, syncedWebContent }: WebHomeProps) {
+export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers, studentStats, teachers, syncedWebContent }: WebHomeProps) {
+  const [showClassDetail, setShowClassDetail] = useState(false);
+
+  const liveTotalStudents = studentStats ? studentStats.totalStudents : totalStudents;
+  const liveTotalTeachers = totalTeachers || studentStats?.totalTeachers || 0;
+  const liveByGrade = studentStats?.byGrade ?? { vii: 0, viii: 0, ix: 0, other: 0 };
+  const liveMaleCount = studentStats?.maleCount ?? 0;
+  const liveFemaleCount = studentStats?.femaleCount ?? 0;
+  const liveKjpCount = studentStats?.kjpCount ?? 0;
+  const liveNonKjpCount = studentStats?.nonKjpCount ?? Math.max(0, liveTotalStudents - liveKjpCount);
+  const liveKjpPercentage = studentStats?.kjpPercentage ?? (liveTotalStudents > 0 ? Math.round((liveKjpCount / liveTotalStudents) * 100) : 0);
+  const liveKjpByGrade = studentStats?.kjpByGrade ?? { vii: 0, viii: 0, ix: 0, other: 0 };
+  const liveClassDistribution = studentStats?.classDistribution ?? [];
+  const liveTotalClasses = studentStats?.totalClasses ?? liveClassDistribution.length;
+  const liveBosBop = studentStats?.bosBop ?? {
+    reportCount: 0,
+    year: new Date().getFullYear(),
+    bosBudget: 0,
+    bosExpense: 0,
+    bopBudget: 0,
+    bopExpense: 0,
+    allocations: [],
+  };
+
+  const formatRupiahFull = (val: number) => `Rp ${Math.round(val || 0).toLocaleString('id-ID')}`;
+  const formatRupiahShort = (val: number) => {
+    const num = Number(val) || 0;
+    if (num >= 1_000_000_000) return `Rp ${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+    if (num >= 1_000_000) return `Rp ${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}Jt`;
+    if (num >= 1_000) return `Rp ${Math.round(num / 1_000)}Rb`;
+    return `Rp ${num.toLocaleString('id-ID')}`;
+  };
+  const bosPct = liveBosBop.bosBudget > 0 ? Math.min(100, Math.round((liveBosBop.bosExpense / liveBosBop.bosBudget) * 100)) : 0;
+  const bopPct = liveBosBop.bopBudget > 0 ? Math.min(100, Math.round((liveBosBop.bopExpense / liveBosBop.bopBudget) * 100)) : 0;
   const [webContent, setWebContent] = useState<any>(() => {
     return syncedWebContent || INITIAL_WEB_CONTENT.find(c => c.id === 'home') || {
       id: 'home',
@@ -973,8 +1008,11 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
           {[
             {
               label: 'Jumlah Siswa',
-              value: totalStudents || 496,
-              desc: 'Siswa aktif terdaftar',
+              value: liveTotalStudents,
+              desc:
+                liveTotalStudents > 0
+                  ? `VII: ${liveByGrade.vii} • VIII: ${liveByGrade.viii} • IX: ${liveByGrade.ix}`
+                  : 'Siswa aktif terdaftar',
               theme: 'blue-theme',
               bg: 'bg-blue-50/50 text-blue-800 border-blue-100',
               icon: Users
@@ -989,7 +1027,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
             },
             {
               label: 'Tenaga Pendidik',
-              value: totalTeachers || 35,
+              value: liveTotalTeachers,
               desc: 'Guru & staff tata usaha',
               theme: 'teal-theme',
               bg: 'bg-emerald-50/50 text-emerald-800 border-emerald-100',
@@ -1018,6 +1056,108 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
               </motion.div>
             );
           })}
+        </div>
+
+        {/* Grafik Sebaran Jumlah Siswa Terpadu SIAS */}
+        <div className="mt-6 pt-6 border-t border-slate-100 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>Grafik Sebaran Jumlah Siswa (Terpadu SIAS)</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 font-medium">
+                Rekapitulasi jumlah siswa aktif per tingkat kelas &amp; jenis kelamin langsung dari basis data SIAS
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+              <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-100">
+                Laki-laki: {liveMaleCount.toLocaleString('id-ID')}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-pink-50 text-pink-700 border border-pink-100">
+                Perempuan: {liveFemaleCount.toLocaleString('id-ID')}
+              </span>
+              {liveTotalClasses > 0 && (
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                  {liveTotalClasses} Rombel
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {[
+              { label: 'Kelas VII', subtitle: 'Tingkat Pertama', count: liveByGrade.vii, barClass: 'from-blue-500 to-indigo-600', badgeClass: 'bg-blue-50 text-blue-700 border-blue-100' },
+              { label: 'Kelas VIII', subtitle: 'Tingkat Menengah', count: liveByGrade.viii, barClass: 'from-indigo-500 to-violet-600', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-100' },
+              { label: 'Kelas IX', subtitle: 'Tingkat Akhir', count: liveByGrade.ix, barClass: 'from-emerald-500 to-teal-600', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
+            ].map((item) => {
+              const pct = liveTotalStudents > 0 ? Math.round((item.count / liveTotalStudents) * 100) : 0;
+              return (
+                <div key={item.label} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-extrabold text-slate-800 block">{item.label}</span>
+                      <span className="text-[10px] text-slate-400 font-medium">{item.subtitle}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-base font-black text-slate-800">{item.count.toLocaleString('id-ID')}</span>
+                      <span className={`ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${item.badgeClass}`}>
+                        {pct}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="w-full h-2.5 bg-white rounded-full overflow-hidden border border-slate-200/70">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      whileInView={{ width: `${pct}%` }}
+                      viewport={{ once: true, amount: 0.1 }}
+                      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+                      className={`h-full rounded-full bg-gradient-to-r ${item.barClass}`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {liveByGrade.other > 0 && (
+            <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-xl inline-block">
+              Catatan: {liveByGrade.other.toLocaleString('id-ID')} siswa belum terpetakan ke tingkat VII/VIII/IX.
+            </p>
+          )}
+
+          {liveClassDistribution.length > 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowClassDetail((prev) => !prev)}
+                className="text-xs font-bold text-blue-700 hover:text-blue-900 bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200/80 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
+              >
+                {showClassDetail
+                  ? `Sembunyikan Rincian per Rombel (${liveClassDistribution.length} Kelas)`
+                  : `Lihat Rincian per Rombel (${liveClassDistribution.length} Kelas)`}
+              </button>
+
+              {showClassDetail && (
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                  {liveClassDistribution.map((cls) => (
+                    <div
+                      key={cls.id}
+                      className="p-2.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs flex flex-col justify-between"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-black text-slate-800 truncate">{cls.name}</span>
+                        <span className="text-xs font-black text-blue-700">{cls.count}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                        {cls.count} Siswa • KJP: {cls.kjpCount}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Grafik Hasil Capaian Kinerja Kepala Sekolah (PKKS) Tiap Triwulan */}
@@ -1067,7 +1207,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-600">Distribusi Status Beasiswa</span>
               <span className="text-xs font-black text-emerald-700 bg-emerald-100/80 px-2.5 py-1 rounded-full border border-emerald-200">
-                40% Penerima
+                {liveKjpPercentage}% Penerima
               </span>
             </div>
 
@@ -1084,7 +1224,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                   />
                   <path
                     className="text-emerald-500 transition-all duration-1000 ease-out"
-                    strokeDasharray="40, 100"
+                    strokeDasharray={`${Math.min(100, Math.max(0, liveKjpPercentage))}, 100`}
                     strokeWidth="3.8"
                     strokeLinecap="round"
                     stroke="currentColor"
@@ -1093,7 +1233,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-2xl font-black text-emerald-950">40%</span>
+                  <span className="text-2xl font-black text-emerald-950">{liveKjpPercentage}%</span>
                   <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">KJP Plus</span>
                 </div>
               </div>
@@ -1104,7 +1244,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                     <span className="w-3 h-3 rounded-full bg-emerald-500 shrink-0"></span>
                     <span className="font-bold text-slate-700 truncate">Penerima KJP Plus</span>
                   </div>
-                  <span className="font-black text-emerald-800 shrink-0 ml-2">198 Siswa</span>
+                  <span className="font-black text-emerald-800 shrink-0 ml-2">{liveKjpCount.toLocaleString('id-ID')} Siswa</span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs p-2.5 bg-slate-50 rounded-xl border border-slate-200">
@@ -1112,12 +1252,12 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                     <span className="w-3 h-3 rounded-full bg-slate-300 shrink-0"></span>
                     <span className="font-bold text-slate-700 truncate">Siswa Non-KJP</span>
                   </div>
-                  <span className="font-black text-slate-600 shrink-0 ml-2">298 Siswa</span>
+                  <span className="font-black text-slate-600 shrink-0 ml-2">{liveNonKjpCount.toLocaleString('id-ID')} Siswa</span>
                 </div>
 
                 <div className="pt-1 flex items-center justify-between text-[11px] text-slate-500 font-medium px-1">
                   <span>Total Siswa Aktif:</span>
-                  <span className="font-bold text-slate-800">{totalStudents || 496} Siswa</span>
+                  <span className="font-bold text-slate-800">{liveTotalStudents.toLocaleString('id-ID')} Siswa</span>
                 </div>
               </div>
             </div>
@@ -1129,53 +1269,30 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
               Sebaran Penerima KJP per Tingkat
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5">
-              <div className="p-3 bg-slate-50 hover:bg-emerald-50/40 border border-slate-200/80 rounded-2xl flex items-center justify-between transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 font-black text-xs flex items-center justify-center border border-emerald-200/80">
-                    7
-                  </span>
-                  <div>
-                    <span className="font-bold text-slate-800 text-xs block">Kelas VII</span>
-                    <span className="text-[10px] text-slate-400 font-medium">Tingkat Pertama</span>
+              {[
+                { num: '7', title: 'Kelas VII', sub: 'Tingkat Pertama', count: liveKjpByGrade.vii },
+                { num: '8', title: 'Kelas VIII', sub: 'Tingkat Menengah', count: liveKjpByGrade.viii },
+                { num: '9', title: 'Kelas IX', sub: 'Tingkat Akhir', count: liveKjpByGrade.ix },
+              ].map((gradeRow) => {
+                const sharePct = liveKjpCount > 0 ? ((gradeRow.count / liveKjpCount) * 100).toFixed(1) : '0.0';
+                return (
+                  <div key={gradeRow.num} className="p-3 bg-slate-50 hover:bg-emerald-50/40 border border-slate-200/80 rounded-2xl flex items-center justify-between transition-colors">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 font-black text-xs flex items-center justify-center border border-emerald-200/80">
+                        {gradeRow.num}
+                      </span>
+                      <div>
+                        <span className="font-bold text-slate-800 text-xs block">{gradeRow.title}</span>
+                        <span className="text-[10px] text-slate-400 font-medium">{gradeRow.sub}</span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-black text-emerald-700 text-sm block">{gradeRow.count.toLocaleString('id-ID')} Siswa</span>
+                      <span className="text-[10px] text-emerald-600 font-bold">{sharePct}%</span>
+                    </div>
                   </div>
-                </div>
-                <div className="text-right">
-                  <span className="font-black text-emerald-700 text-sm block">68 Siswa</span>
-                  <span className="text-[10px] text-emerald-600 font-bold">34.3%</span>
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-50 hover:bg-emerald-50/40 border border-slate-200/80 rounded-2xl flex items-center justify-between transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 font-black text-xs flex items-center justify-center border border-emerald-200/80">
-                    8
-                  </span>
-                  <div>
-                    <span className="font-bold text-slate-800 text-xs block">Kelas VIII</span>
-                    <span className="text-[10px] text-slate-400 font-medium">Tingkat Menengah</span>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="font-black text-emerald-700 text-sm block">65 Siswa</span>
-                  <span className="text-[10px] text-emerald-600 font-bold">32.8%</span>
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-50 hover:bg-emerald-50/40 border border-slate-200/80 rounded-2xl flex items-center justify-between transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 font-black text-xs flex items-center justify-center border border-emerald-200/80">
-                    9
-                  </span>
-                  <div>
-                    <span className="font-bold text-slate-800 text-xs block">Kelas IX</span>
-                    <span className="text-[10px] text-slate-400 font-medium">Tingkat Akhir</span>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="font-black text-emerald-700 text-sm block">65 Siswa</span>
-                  <span className="text-[10px] text-emerald-600 font-bold">32.8%</span>
-                </div>
-              </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1196,7 +1313,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 Transparansi Anggaran
               </span>
               <span className="bg-cyan-100 text-cyan-800 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                TA 2026
+                TA {liveBosBop.year}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-black text-slate-800 flex items-center gap-2">
@@ -1221,7 +1338,8 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 <span>Dana BOS (Operasional Sekolah)</span>
               </span>
               <span className="font-black text-indigo-700 font-mono text-xs sm:text-sm">
-                Rp 395.000.000 <span className="text-[10px] font-normal text-slate-400">/ Rp 420.000.000</span>
+                {formatRupiahFull(liveBosBop.bosExpense)}{' '}
+                <span className="text-[10px] font-normal text-slate-400">/ {formatRupiahFull(liveBosBop.bosBudget)}</span>
               </span>
             </div>
             <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/60">
@@ -1231,12 +1349,12 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
                 className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-full"
-                style={{ width: '94%', transformOrigin: 'left' }}
+                style={{ width: `${bosPct}%`, transformOrigin: 'left' }}
               />
             </div>
             <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
-              <span className="text-indigo-700 font-black">Terserap: 94%</span>
-              <span>Sisa: Rp 25.000.000</span>
+              <span className="text-indigo-700 font-black">Terserap: {bosPct}%</span>
+              <span>Sisa: {formatRupiahFull(Math.max(0, liveBosBop.bosBudget - liveBosBop.bosExpense))}</span>
             </div>
           </div>
 
@@ -1248,7 +1366,8 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 <span>Dana BOP (Operasional Pendidikan)</span>
               </span>
               <span className="font-black text-cyan-700 font-mono text-xs sm:text-sm">
-                Rp 298.000.000 <span className="text-[10px] font-normal text-slate-400">/ Rp 310.000.000</span>
+                {formatRupiahFull(liveBosBop.bopExpense)}{' '}
+                <span className="text-[10px] font-normal text-slate-400">/ {formatRupiahFull(liveBosBop.bopBudget)}</span>
               </span>
             </div>
             <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/60">
@@ -1258,12 +1377,12 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ duration: 0.9, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
                 className="h-full bg-gradient-to-r from-cyan-500 to-cyan-600 rounded-full"
-                style={{ width: '96%', transformOrigin: 'left' }}
+                style={{ width: `${bopPct}%`, transformOrigin: 'left' }}
               />
             </div>
             <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
-              <span className="text-cyan-700 font-black">Terserap: 96%</span>
-              <span>Sisa: Rp 12.000.000</span>
+              <span className="text-cyan-700 font-black">Terserap: {bopPct}%</span>
+              <span>Sisa: {formatRupiahFull(Math.max(0, liveBosBop.bopBudget - liveBosBop.bopExpense))}</span>
             </div>
           </div>
         </div>
@@ -1273,47 +1392,30 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
           <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block">
             Rincian Alokasi Utama Penggunaan Anggaran
           </span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Alokasi I</span>
-                <span className="font-bold text-slate-800 text-xs">Buku &amp; Bahan Ajar</span>
-              </div>
-              <span className="font-black text-indigo-700 text-xs font-mono bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-100">
-                Rp 185Jt
-              </span>
+          {liveBosBop.allocations.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {liveBosBop.allocations.map((alloc, idx) => {
+                const roman = ['I', 'II', 'III', 'IV'][idx] || String(idx + 1);
+                return (
+                  <div key={`${alloc.category}-${idx}`} className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-slate-400 font-bold block uppercase">Alokasi {roman}</span>
+                      <span className="font-bold text-slate-800 text-xs block truncate" title={alloc.category}>
+                        {alloc.category}
+                      </span>
+                    </div>
+                    <span className="font-black text-indigo-700 text-xs font-mono bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-100 shrink-0">
+                      {formatRupiahShort(alloc.amount)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-
-            <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Alokasi II</span>
-                <span className="font-bold text-slate-800 text-xs">Sarpras &amp; Lab Komputer</span>
-              </div>
-              <span className="font-black text-indigo-700 text-xs font-mono bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-100">
-                Rp 210Jt
-              </span>
+          ) : (
+            <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs text-slate-500 font-medium">
+              Belum ada rincian alokasi BOS &amp; BOP untuk tahun anggaran {liveBosBop.year}. Data akan tersinkronisasi otomatis saat laporan ditambahkan di Portal SIAS.
             </div>
-
-            <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Alokasi III</span>
-                <span className="font-bold text-slate-800 text-xs">Kegiatan Pembelajaran</span>
-              </div>
-              <span className="font-black text-indigo-700 text-xs font-mono bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-100">
-                Rp 160Jt
-              </span>
-            </div>
-
-            <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Alokasi IV</span>
-                <span className="font-bold text-slate-800 text-xs">Pemeliharaan Gedung</span>
-              </div>
-              <span className="font-black text-indigo-700 text-xs font-mono bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-100">
-                Rp 138Jt
-              </span>
-            </div>
-          </div>
+          )}
         </div>
       </motion.div>
 

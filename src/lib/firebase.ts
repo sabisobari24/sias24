@@ -55,12 +55,14 @@ import {
   supabaseGetAttendanceWithFilter,
   supabasePingServer,
   supabaseTestReadWrite,
+  supabaseGetPublicSchoolStats,
   setSupabaseClientRole,
   setSupabaseActiveStudentKeys,
   getSupabasePoolerStatus,
   refreshSupabasePoolerStatus,
   type SupabasePoolerStatus
 } from './supabaseDb';
+import { computePublicSchoolStats, type PublicSchoolStats } from '../utils/schoolStatsHelper';
 
 export {
   isSupabaseConfigured,
@@ -69,7 +71,8 @@ export {
   setSupabaseActiveStudentKeys,
   getSupabasePoolerStatus,
   refreshSupabasePoolerStatus,
-  type SupabasePoolerStatus
+  type SupabasePoolerStatus,
+  type PublicSchoolStats
 };
 
 export function getActiveDbBackend(): 'supabase' | 'firebase' {
@@ -1519,4 +1522,45 @@ export function deduplicateStudents<T extends { id: string; nisn?: string; passw
   const removedSet = new Set(removedIds);
   const uniqueStudents = studentsList.filter((s) => s && s.id && !removedSet.has(s.id));
   return { uniqueStudents, removedIds };
+}
+
+export async function getPublicSchoolStats(): Promise<PublicSchoolStats> {
+  if (getActiveDbBackend() === 'supabase') {
+    const stats = await supabaseGetPublicSchoolStats();
+    if (stats) return stats;
+  } else {
+    try {
+      const [studentsList, classesList, teachersList, bosList] = await Promise.all([
+        getCollectionDocs<any>('students'),
+        getCollectionDocs<any>('classes'),
+        getCollectionDocs<any>('teachers'),
+        getCollectionDocs<any>('bos_bop_reports'),
+      ]);
+      return computePublicSchoolStats({
+        rawStudents: studentsList,
+        classes: classesList,
+        teachersCount: teachersList.length,
+        bosBopReports: bosList,
+      });
+    } catch (err) {
+      console.warn('Error computing public stats from Firestore:', err);
+    }
+  }
+
+  // Fallback to localStorage cache if network unavailable
+  const readLocalArray = (key: string): any[] => {
+    try {
+      const raw = safeLocalStorageGet(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  return computePublicSchoolStats({
+    rawStudents: readLocalArray('siakad_students'),
+    classes: readLocalArray('siakad_classes'),
+    teachersCount: readLocalArray('siakad_teachers').length,
+    bosBopReports: readLocalArray('siakad_bos_bop_reports'),
+  });
 }

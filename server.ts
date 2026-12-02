@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import mammoth from 'mammoth';
 import { Pool } from 'pg';
+import { computePublicSchoolStats } from './src/utils/schoolStatsHelper.ts';
 
 dotenv.config();
 
@@ -134,9 +135,12 @@ function setCachedValue(key: string, value: any, ttlMs: number) {
 function invalidateCollectionCache(collection: string) {
   const prefix = `${collection}::`;
   for (const key of serverCache.keys()) {
-    if (key === `col::${collection}` || key.startsWith(prefix) || key.startsWith(`cnt::${collection}`) || key.startsWith(`att::`) && collection === 'attendance') {
+    if (key === `col::${collection}` || key.startsWith(prefix) || key.startsWith(`cnt::${collection}`) || (key.startsWith(`att::`) && collection === 'attendance')) {
       serverCache.delete(key);
     }
+  }
+  if (collection === 'students' || collection === 'classes' || collection === 'teachers' || collection === 'bos_bop_reports') {
+    serverCache.delete('public::stats');
   }
 }
 
@@ -835,6 +839,70 @@ async function createApp() {
       return res.json({ count });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Count failed' });
+    }
+  });
+
+  app.get('/api/db/public-stats', async (_req, res) => {
+    if (!pgPool) return res.status(503).json({ error: 'Pooler not configured' });
+    try {
+      const stats = await coalesceServerQuery('public::stats', 12000, async () => {
+        const [studentRes, metaRes, teacherCountRes] = await Promise.all([
+          pgPool.query(
+            `SELECT
+              id,
+              data->>'nisn' AS nisn,
+              data->>'classId' AS class_id,
+              data->>'gender' AS gender,
+              (LOWER(COALESCE(data->>'isKjpRecipient', 'false')) = 'true') AS is_kjp,
+              (COALESCE(data->>'password', '') <> '') AS has_password,
+              (COALESCE(data->>'phone', '') <> '') AS has_phone,
+              (COALESCE(data->>'parentPhone', '') <> '') AS has_parent_phone,
+              (COALESCE(data->>'address', '') <> '') AS has_address
+            FROM public.sias_documents
+            WHERE collection_name = 'students'`
+          ),
+          pgPool.query(
+            'SELECT collection_name, id, data FROM public.sias_documents WHERE collection_name = ANY($1::text[])',
+            [['classes', 'bos_bop_reports']]
+          ),
+          pgPool.query(
+            "SELECT COUNT(*)::int AS cnt FROM public.sias_documents WHERE collection_name = 'teachers'"
+          ),
+        ]);
+
+        const rawStudents = (studentRes.rows || []).map((r: any) => ({
+          id: String(r.id),
+          nisn: r.nisn ? String(r.nisn) : '',
+          classId: r.class_id ? String(r.class_id) : '',
+          gender: r.gender ? String(r.gender) : '',
+          isKjpRecipient: Boolean(r.is_kjp),
+          hasPassword: Boolean(r.has_password),
+          hasPhone: Boolean(r.has_phone),
+          hasParentPhone: Boolean(r.has_parent_phone),
+          hasAddress: Boolean(r.has_address),
+        }));
+
+        const classes: any[] = [];
+        const bosBopReports: any[] = [];
+        for (const row of metaRes.rows || []) {
+          const payload = row.data && typeof row.data === 'object' ? row.data : {};
+          const item = { ...payload, id: row.id };
+          if (row.collection_name === 'classes') classes.push(item);
+          else if (row.collection_name === 'bos_bop_reports') bosBopReports.push(item);
+        }
+
+        const teachersCount = Number(teacherCountRes.rows?.[0]?.cnt || 0);
+        return computePublicSchoolStats({
+          rawStudents,
+          classes,
+          teachersCount,
+          bosBopReports,
+        });
+      });
+
+      return res.json({ stats });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Public stats query failed' });
     }
   });
 

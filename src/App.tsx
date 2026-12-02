@@ -79,8 +79,9 @@ import {
   getDocumentById,
   queryDocumentsByField,
   queryDocumentsByFieldValues,
-  getCollectionCount
+  getPublicSchoolStats
 } from './lib/firebase';
+import { computePublicSchoolStats, PublicSchoolStats } from './utils/schoolStatsHelper';
 import {
   sanitizeSecurityInput,
   checkLoginRateLimit,
@@ -878,7 +879,22 @@ export default function App({ initialMode }: AppProps = {}) {
 
   // Public website tab state
   const [publicTab, setPublicTab] = useState<'beranda' | 'akademik' | 'kesiswaan' | 'sarpras' | 'berita' | 'portal'>('beranda');
-  const [publicStudentCount, setPublicStudentCount] = useState<number | null>(null);
+  const [publicSchoolStats, setPublicSchoolStats] = useState<PublicSchoolStats | null>(() => {
+    try {
+      const saved = localStorage.getItem('siakad_public_school_stats');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.totalStudents === 'number' && parsed.byGrade && parsed.bosBop) {
+          return parsed as PublicSchoolStats;
+        }
+      }
+    } catch {
+      /* ignore invalid cached stats */
+    }
+    return null;
+  });
+  const [isStudentsRosterSynced, setIsStudentsRosterSynced] = useState(false);
+  const lastPublicStatsFetchAtRef = useRef<number>(0);
 
   const [adminTabOverride, setAdminTabOverride] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | null>(null);
 
@@ -1429,37 +1445,66 @@ export default function App({ initialMode }: AppProps = {}) {
     }
   }, [pageMode, activeRole]);
 
+  const refreshPublicSchoolStats = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastPublicStatsFetchAtRef.current < 5000) return;
+    lastPublicStatsFetchAtRef.current = now;
+    try {
+      const stats = await getPublicSchoolStats();
+      setPublicSchoolStats(stats);
+      safeLocalStorageSet('siakad_public_school_stats', JSON.stringify(stats));
+    } catch {
+      /* keep previous cached public stats on transient error */
+    }
+  }, []);
+
   // 1b. Students & Classes Sync (1,500-user scaling: full student roster loads ONLY for Staff or Register modal;
-  //     Public landing gets 0-payload HEAD count; Student/Parent login uses single indexed lookup by NISN/Phone)
+  //     Public landing, /login.html, and Student/Parent portals use pooled/non-PII stats + scoped queries)
   useEffect(() => {
     const STAFF_ROLES_SET = new Set([
       'admin', 'guru', 'wali_kelas', 'bk', 'guru_wali', 'piket', 'pelatih', 'tendik', 'pengawas'
     ]);
     const needsFullStudentRoster = isRegisterModalOpen || Boolean(activeRole && STAFF_ROLES_SET.has(activeRole));
     const needsClasses = needsFullStudentRoster || pageMode === 'portal' || isLoginModalOpen || Boolean(activeRole);
+    const hasBosSync = activeRole === 'admin' || activeRole === 'tendik';
     const cleanups: Array<() => void> = [];
 
-    if (!needsFullStudentRoster && !needsClasses) {
-      let cancelled = false;
-      getCollectionCount('students')
-        .then((cnt) => {
-          if (!cancelled && cnt > 0) setPublicStudentCount(cnt);
-        })
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
+    if (!needsFullStudentRoster || !hasBosSync) {
+      void refreshPublicSchoolStats(true);
     }
+
+    let dirtyTimer: number | null = null;
+    const handleDirtyStats = () => {
+      if (dirtyTimer !== null) window.clearTimeout(dirtyTimer);
+      dirtyTimer = window.setTimeout(() => {
+        void refreshPublicSchoolStats(true);
+      }, 250);
+    };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refreshPublicSchoolStats(false);
+    };
+    window.addEventListener('siakad_public_stats_dirty', handleDirtyStats);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    cleanups.push(() => {
+      if (dirtyTimer !== null) window.clearTimeout(dirtyTimer);
+      window.removeEventListener('siakad_public_stats_dirty', handleDirtyStats);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    });
 
     if (needsFullStudentRoster) {
       cleanups.push(
         syncCollection<Student>('students', (data) => {
           const { uniqueStudents } = deduplicateStudents(data);
           setStudents(uniqueStudents);
-          setPublicStudentCount(uniqueStudents.length);
+          setIsStudentsRosterSynced(true);
           safeLocalStorageSet('siakad_students', JSON.stringify(uniqueStudents));
         }, INITIAL_STUDENTS)
       );
+    } else {
+      setIsStudentsRosterSynced(false);
     }
 
     if (needsClasses) {
@@ -1474,7 +1519,53 @@ export default function App({ initialMode }: AppProps = {}) {
     return () => {
       cleanups.forEach((fn) => fn());
     };
-  }, [pageMode, isLoginModalOpen, isRegisterModalOpen, activeRole]);
+  }, [pageMode, publicTab, isLoginModalOpen, isRegisterModalOpen, activeRole, refreshPublicSchoolStats]);
+
+  const effectiveSchoolStats = useMemo<PublicSchoolStats>(() => {
+    const STAFF_ROLES_SET = new Set([
+      'admin', 'guru', 'wali_kelas', 'bk', 'guru_wali', 'piket', 'pelatih', 'tendik', 'pengawas'
+    ]);
+    const hasStaffOrRegRoster = isRegisterModalOpen || Boolean(activeRole && STAFF_ROLES_SET.has(activeRole));
+    const hasBosSync = activeRole === 'admin' || activeRole === 'tendik';
+
+    if (hasStaffOrRegRoster && (isStudentsRosterSynced || students.length > 0)) {
+      const liveStats = computePublicSchoolStats({
+        rawStudents: students,
+        classes,
+        teachersCount: teachers.length,
+        bosBopReports: hasBosSync ? bosBopReports : [],
+      });
+      if (!hasBosSync && publicSchoolStats?.bosBop) {
+        return {
+          ...liveStats,
+          bosBop: publicSchoolStats.bosBop,
+        };
+      }
+      return liveStats;
+    }
+
+    if (publicSchoolStats) {
+      return {
+        ...publicSchoolStats,
+        totalTeachers: teachers.length > 0 ? teachers.length : publicSchoolStats.totalTeachers,
+        totalClasses: classes.length > 0 ? classes.length : publicSchoolStats.totalClasses,
+      };
+    }
+
+    return computePublicSchoolStats({
+      rawStudents: students,
+      classes,
+      teachersCount: teachers.length,
+      bosBopReports: hasBosSync ? bosBopReports : [],
+    });
+  }, [isRegisterModalOpen, activeRole, isStudentsRosterSynced, students, classes, teachers.length, bosBopReports, publicSchoolStats]);
+
+  useEffect(() => {
+    const isAdminOrTendik = activeRole === 'admin' || activeRole === 'tendik';
+    if (isAdminOrTendik && isStudentsRosterSynced) {
+      safeLocalStorageSet('siakad_public_school_stats', JSON.stringify(effectiveSchoolStats));
+    }
+  }, [activeRole, isStudentsRosterSynced, effectiveSchoolStats]);
 
   // Keep browser tab favicon aligned with official school logo (and never mistakenly use headmaster portrait)
   useEffect(() => {
@@ -4093,10 +4184,10 @@ export default function App({ initialMode }: AppProps = {}) {
     );
   }
 
-  // Dynamic statistics calculations for Infographics
-  const totalStudents = students.length;
-  const totalTeachers = teachers.length;
-  const totalClasses = classes.length;
+  // Dynamic statistics calculations for Infographics (synced with SIAS database)
+  const totalStudents = effectiveSchoolStats.totalStudents;
+  const totalTeachers = effectiveSchoolStats.totalTeachers || teachers.length;
+  const totalClasses = effectiveSchoolStats.totalClasses || classes.length;
 
   // Present rate
   const totalAttendanceRecords = attendance.length;
@@ -4244,8 +4335,9 @@ export default function App({ initialMode }: AppProps = {}) {
                           setPublicTab(tab as any);
                         }
                       }} 
-                      totalStudents={publicStudentCount ?? students.length} 
-                      totalTeachers={teachers.length} 
+                      totalStudents={effectiveSchoolStats.totalStudents} 
+                      totalTeachers={effectiveSchoolStats.totalTeachers || teachers.length} 
+                      studentStats={effectiveSchoolStats}
                       teachers={teachers}
                       syncedWebContent={webHomeContent}
                     />
