@@ -50,7 +50,10 @@ import {
   RotateCcw,
   Clock,
   User,
-  Tag
+  Tag,
+  Eye,
+  Landmark,
+  X
 } from 'lucide-react';
 import { downloadExcel } from '../utils/excelExport';
 import { printTablePDF, printBeritaAcaraPeminjaman } from '../utils/printHelper';
@@ -83,6 +86,7 @@ interface TendikPanelProps {
   onUpdateInventoryLoan?: (item: InventoryLoan) => void;
   onDeleteInventoryLoan?: (id: string) => void;
   onAddBosBopReport: (item: Omit<BosBopReport, 'id'>) => void;
+  onUpdateBosBopReport?: (item: BosBopReport) => void;
   onDeleteBosBopReport: (id: string) => void;
   digitalBooks?: DigitalBook[];
   libraryBookLoans?: LibraryBookLoan[];
@@ -117,6 +121,7 @@ export default function TendikPanel({
   onUpdateInventoryLoan,
   onDeleteInventoryLoan,
   onAddBosBopReport,
+  onUpdateBosBopReport,
   onDeleteBosBopReport,
   digitalBooks = [],
   libraryBookLoans = [],
@@ -205,14 +210,23 @@ export default function TendikPanel({
   const [invLocation, setInvLocation] = useState('');
   const [invNotes, setInvNotes] = useState('');
 
-  // 5. BOS / BOP Form
+  // 5. BOS / BOP Form & Pengembalian Negara States
+  const [editingBosBopId, setEditingBosBopId] = useState<string | null>(null);
   const [bbFundType, setBbFundType] = useState<'BOS' | 'BOP'>('BOS');
   const [bbPeriod, setBbPeriod] = useState('Triwulan III 2026');
-  const [bbYear, setBbYear] = useState(2026);
+  const [bbYear, setBbYear] = useState(new Date().getFullYear());
   const [bbBudget, setBbBudget] = useState(100000000);
   const [bbExpense, setBbExpense] = useState(95000000);
   const [bbCategory, setBbCategory] = useState('Sarpras & Operasional');
   const [bbDesc, setBbDesc] = useState('');
+  const [hasStateReturn, setHasStateReturn] = useState(false);
+  const [bbReturnedAmount, setBbReturnedAmount] = useState(0);
+  const [bbReturnDate, setBbReturnDate] = useState('');
+  const [bbReturnRef, setBbReturnRef] = useState('');
+  const [bbReturnDest, setBbReturnDest] = useState('Kas Negara (RKUN)');
+  const [bbReturnReason, setBbReturnReason] = useState('');
+  const [bbFilterMode, setBbFilterMode] = useState<'all' | 'BOS' | 'BOP' | 'returned'>('all');
+  const [selectedBosBopDetail, setSelectedBosBopDetail] = useState<BosBopReport | null>(null);
 
   // 6. Inventory Loan States & Forms
   const [loanSearchQuery, setLoanSearchQuery] = useState('');
@@ -396,10 +410,22 @@ export default function TendikPanel({
   const kjpPercentage = totalStudentsCount > 0 ? Math.round((kjpRecipientsCount / totalStudentsCount) * 100) : 0;
 
   // BOS / BOP calculations
-  const totalBosBudget = bosBopReports.filter(r => r.fundType === 'BOS').reduce((acc, r) => acc + r.budgetTotal, 0);
-  const totalBosExpense = bosBopReports.filter(r => r.fundType === 'BOS').reduce((acc, r) => acc + r.expenseTotal, 0);
-  const totalBopBudget = bosBopReports.filter(r => r.fundType === 'BOP').reduce((acc, r) => acc + r.budgetTotal, 0);
-  const totalBopExpense = bosBopReports.filter(r => r.fundType === 'BOP').reduce((acc, r) => acc + r.expenseTotal, 0);
+  const totalBosBudget = bosBopReports.filter(r => r.fundType === 'BOS').reduce((acc, r) => acc + (Number(r.budgetTotal) || 0), 0);
+  const totalBosExpense = bosBopReports.filter(r => r.fundType === 'BOS').reduce((acc, r) => acc + (Number(r.expenseTotal) || 0), 0);
+  const totalBosReturned = bosBopReports.filter(r => r.fundType === 'BOS').reduce((acc, r) => acc + (Number(r.returnedToStateAmount) || 0), 0);
+  const totalBopBudget = bosBopReports.filter(r => r.fundType === 'BOP').reduce((acc, r) => acc + (Number(r.budgetTotal) || 0), 0);
+  const totalBopExpense = bosBopReports.filter(r => r.fundType === 'BOP').reduce((acc, r) => acc + (Number(r.expenseTotal) || 0), 0);
+  const totalBopReturned = bosBopReports.filter(r => r.fundType === 'BOP').reduce((acc, r) => acc + (Number(r.returnedToStateAmount) || 0), 0);
+  const totalAllBosBopBudget = totalBosBudget + totalBopBudget;
+  const totalAllBosBopExpense = totalBosExpense + totalBopExpense;
+  const totalAllBosBopReturned = totalBosReturned + totalBopReturned;
+  const totalAllBosBopNetRemaining = totalAllBosBopBudget - totalAllBosBopExpense - totalAllBosBopReturned;
+  const filteredBosBopReports = bosBopReports.filter((r) => {
+    if (bbFilterMode === 'BOS') return r.fundType === 'BOS';
+    if (bbFilterMode === 'BOP') return r.fundType === 'BOP';
+    if (bbFilterMode === 'returned') return (Number(r.returnedToStateAmount) || 0) > 0;
+    return true;
+  });
 
   // KJP Handlers
   const handleToggleKjpSingle = (sId: string, currentVal?: boolean) => {
@@ -520,6 +546,43 @@ export default function TendikPanel({
   };
 
   // BOS / BOP Handlers
+  const resetBosBopForm = () => {
+    setEditingBosBopId(null);
+    setBbFundType('BOS');
+    setBbPeriod('Triwulan III 2026');
+    setBbYear(new Date().getFullYear());
+    setBbBudget(100000000);
+    setBbExpense(95000000);
+    setBbCategory('Sarpras & Operasional');
+    setBbDesc('');
+    setHasStateReturn(false);
+    setBbReturnedAmount(0);
+    setBbReturnDate('');
+    setBbReturnRef('');
+    setBbReturnDest('Kas Negara (RKUN)');
+    setBbReturnReason('');
+  };
+
+  const handleEditBosBop = (report: BosBopReport) => {
+    setEditingBosBopId(report.id);
+    setBbFundType(report.fundType);
+    setBbPeriod(report.period);
+    setBbYear(Number(report.year) || new Date().getFullYear());
+    setBbBudget(Number(report.budgetTotal) || 0);
+    setBbExpense(Number(report.expenseTotal) || 0);
+    setBbCategory(report.category || '');
+    setBbDesc(report.description || '');
+    const returnedAmt = Number(report.returnedToStateAmount) || 0;
+    const shouldExpandReturn = returnedAmt > 0 || Boolean(report.returnDate || report.returnReferenceNo || report.returnReason);
+    setHasStateReturn(shouldExpandReturn);
+    setBbReturnedAmount(returnedAmt);
+    setBbReturnDate(report.returnDate || '');
+    setBbReturnRef(report.returnReferenceNo || '');
+    setBbReturnDest(report.returnDestination || (report.fundType === 'BOS' ? 'Kas Negara (RKUN)' : 'Kas Daerah (RKUD)'));
+    setBbReturnReason(report.returnReason || '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSaveBosBop = (e: React.FormEvent) => {
     e.preventDefault();
     if (!bbPeriod.trim() || !bbCategory.trim()) {
@@ -527,20 +590,47 @@ export default function TendikPanel({
       setTimeout(() => setErrorMsg(''), 4000);
       return;
     }
-    onAddBosBopReport({
+
+    const budgetVal = Math.max(0, Number(bbBudget) || 0);
+    const expenseVal = Math.max(0, Number(bbExpense) || 0);
+    const returnedVal = hasStateReturn ? Math.max(0, Number(bbReturnedAmount) || 0) : 0;
+
+    if (hasStateReturn && returnedVal > 0 && !bbReturnReason.trim()) {
+      setErrorMsg('Mohon isi alasan / rincian penggunaan dana yang dikembalikan ke negara.');
+      setTimeout(() => setErrorMsg(''), 4500);
+      return;
+    }
+
+    const payload: Omit<BosBopReport, 'id'> = {
       fundType: bbFundType,
-      period: bbPeriod,
-      year: Number(bbYear) || 2026,
-      budgetTotal: Number(bbBudget) || 0,
-      expenseTotal: Number(bbExpense) || 0,
-      category: bbCategory,
-      description: bbDesc,
+      period: bbPeriod.trim(),
+      year: Number(bbYear) || new Date().getFullYear(),
+      budgetTotal: budgetVal,
+      expenseTotal: expenseVal,
+      returnedToStateAmount: returnedVal,
+      returnDate: hasStateReturn && returnedVal > 0 ? (bbReturnDate || new Date().toISOString().split('T')[0]) : '',
+      returnReferenceNo: hasStateReturn && returnedVal > 0 ? bbReturnRef.trim() : '',
+      returnDestination: hasStateReturn && returnedVal > 0 ? (bbReturnDest || (bbFundType === 'BOS' ? 'Kas Negara (RKUN)' : 'Kas Daerah (RKUD)')) : '',
+      returnReason: hasStateReturn && returnedVal > 0 ? bbReturnReason.trim() : '',
+      category: bbCategory.trim(),
+      description: bbDesc.trim(),
       recordedBy: teacher.name,
       updatedAt: new Date().toISOString().split('T')[0]
-    });
-    setBbDesc('');
-    setSuccessMsg(`Laporan penggunaan dana ${bbFundType} berhasil disimpan!`);
-    setTimeout(() => setSuccessMsg(''), 3000);
+    };
+
+    if (editingBosBopId && onUpdateBosBopReport) {
+      onUpdateBosBopReport({
+        id: editingBosBopId,
+        ...payload
+      });
+      setSuccessMsg(`Laporan dana ${bbFundType} & detail pengembalian berhasil diperbarui!`);
+    } else {
+      onAddBosBopReport(payload);
+      setSuccessMsg(`Laporan penggunaan dana ${bbFundType} berhasil disimpan!`);
+    }
+
+    resetBosBopForm();
+    setTimeout(() => setSuccessMsg(''), 3500);
   };
 
   // Exports with Date Filter support
@@ -684,18 +774,41 @@ export default function TendikPanel({
     if (startDate) list = list.filter(r => !r.updatedAt || r.updatedAt >= startDate);
     if (endDate) list = list.filter(r => !r.updatedAt || r.updatedAt <= endDate);
 
-    const headers = ["Jenis Dana", "Periode", "Tahun", "Kategori Penggunaan", "Anggaran (Rp)", "Realisasi Penggunaan (Rp)", "Sisa (Rp)", "Keterangan"];
-    const rows = list.map(r => [
-      r.fundType,
-      r.period,
-      r.year,
-      r.category,
-      r.budgetTotal,
-      r.expenseTotal,
-      r.budgetTotal - r.expenseTotal,
-      r.description
-    ]);
-    const docTitle = "Laporan Transparansi Penggunaan Dana BOS & BOP";
+    const headers = [
+      "Jenis Dana",
+      "Periode",
+      "Tahun",
+      "Kategori Penggunaan",
+      "Anggaran (Rp)",
+      "Realisasi Penggunaan (Rp)",
+      "Dikembalikan ke Negara (Rp)",
+      "Tujuan Penyetoran",
+      "Tgl Setor",
+      "No. Bukti (NTPN/STS)",
+      "Alasan Pengembalian",
+      "Sisa Bersih (Rp)",
+      "Keterangan"
+    ];
+    const rows = list.map(r => {
+      const returnedAmt = Number(r.returnedToStateAmount) || 0;
+      const netRemaining = (Number(r.budgetTotal) || 0) - (Number(r.expenseTotal) || 0) - returnedAmt;
+      return [
+        r.fundType,
+        r.period,
+        r.year,
+        r.category,
+        r.budgetTotal,
+        r.expenseTotal,
+        returnedAmt,
+        returnedAmt > 0 ? (r.returnDestination || '-') : '-',
+        returnedAmt > 0 ? (r.returnDate || '-') : '-',
+        returnedAmt > 0 ? (r.returnReferenceNo || '-') : '-',
+        returnedAmt > 0 ? (r.returnReason || '-') : '-',
+        netRemaining,
+        r.description || '-'
+      ];
+    });
+    const docTitle = "Laporan Transparansi Penggunaan & Pengembalian Dana BOS & BOP";
     if (format === 'excel') {
       downloadExcel(`laporan_penggunaan_bos_bop_${startDate || 'semua'}.xlsx`, headers, rows, "Laporan BOS BOP");
       setSuccessMsg('Laporan Dana BOS & BOP berhasil diunduh (Excel .xlsx)!');
@@ -896,10 +1009,14 @@ export default function TendikPanel({
             <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
               <div>
                 <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wide">Total Realisasi BOS &amp; BOP</p>
-                <p className="text-lg font-black text-indigo-700 mt-1">
-                  Rp {(totalBosExpense + totalBopExpense).toLocaleString('id-ID')}
+                <p className="text-lg font-black text-indigo-700 mt-1 tabular-nums">
+                  Rp {totalAllBosBopExpense.toLocaleString('id-ID')}
                 </p>
-                <p className="text-[10px] text-slate-500 mt-1">Transparansi Keuangan Terbuka</p>
+                <p className="text-[10px] text-slate-500 mt-1 tabular-nums">
+                  {totalAllBosBopReturned > 0
+                    ? `Dikembalikan ke Negara: Rp ${totalAllBosBopReturned.toLocaleString('id-ID')}`
+                    : 'Transparansi Keuangan Terbuka'}
+                </p>
               </div>
               <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 border border-indigo-100">
                 <DollarSign className="w-6 h-6" />
@@ -992,12 +1109,12 @@ export default function TendikPanel({
               <div className="space-y-3">
                 {/* BOS Bar */}
                 <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                  <div className="flex justify-between items-center text-xs">
+                  <div className="flex justify-between items-center text-xs gap-2">
                     <span className="font-extrabold text-indigo-900 flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
                       Dana BOS (Bantuan Operasional Sekolah)
                     </span>
-                    <span className="font-black text-indigo-700">
+                    <span className="font-black text-indigo-700 font-mono tabular-nums">
                       Rp {totalBosExpense.toLocaleString('id-ID')} / Rp {totalBosBudget.toLocaleString('id-ID')}
                     </span>
                   </div>
@@ -1007,20 +1124,27 @@ export default function TendikPanel({
                       style={{ width: `${totalBosBudget > 0 ? Math.min(100, Math.round((totalBosExpense / totalBosBudget) * 100)) : 0}%` }}
                     ></div>
                   </div>
-                  <div className="flex justify-between items-center text-[10px] text-slate-500 font-bold">
+                  <div className="flex flex-wrap justify-between items-center gap-2 text-[10px] text-slate-500 font-bold tabular-nums">
                     <span>Terpakai: {totalBosBudget > 0 ? Math.round((totalBosExpense / totalBosBudget) * 100) : 0}%</span>
-                    <span>Sisa Sisa: Rp {(totalBosBudget - totalBosExpense).toLocaleString('id-ID')}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {totalBosReturned > 0 && (
+                        <span className="text-amber-700">
+                          Dikembalikan ke Negara: Rp {totalBosReturned.toLocaleString('id-ID')}
+                        </span>
+                      )}
+                      <span>Sisa Bersih: Rp {(totalBosBudget - totalBosExpense - totalBosReturned).toLocaleString('id-ID')}</span>
+                    </div>
                   </div>
                 </div>
 
                 {/* BOP Bar */}
                 <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                  <div className="flex justify-between items-center text-xs">
+                  <div className="flex justify-between items-center text-xs gap-2">
                     <span className="font-extrabold text-cyan-900 flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-cyan-600"></span>
                       Dana BOP (Bantuan Operasional Pendidikan)
                     </span>
-                    <span className="font-black text-cyan-700">
+                    <span className="font-black text-cyan-700 font-mono tabular-nums">
                       Rp {totalBopExpense.toLocaleString('id-ID')} / Rp {totalBopBudget.toLocaleString('id-ID')}
                     </span>
                   </div>
@@ -1030,15 +1154,22 @@ export default function TendikPanel({
                       style={{ width: `${totalBopBudget > 0 ? Math.min(100, Math.round((totalBopExpense / totalBopBudget) * 100)) : 0}%` }}
                     ></div>
                   </div>
-                  <div className="flex justify-between items-center text-[10px] text-slate-500 font-bold">
+                  <div className="flex flex-wrap justify-between items-center gap-2 text-[10px] text-slate-500 font-bold tabular-nums">
                     <span>Terpakai: {totalBopBudget > 0 ? Math.round((totalBopExpense / totalBopBudget) * 100) : 0}%</span>
-                    <span>Sisa Sisa: Rp {(totalBopBudget - totalBopExpense).toLocaleString('id-ID')}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {totalBopReturned > 0 && (
+                        <span className="text-amber-700">
+                          Dikembalikan ke Negara: Rp {totalBopReturned.toLocaleString('id-ID')}
+                        </span>
+                      )}
+                      <span>Sisa Bersih: Rp {(totalBopBudget - totalBopExpense - totalBopReturned).toLocaleString('id-ID')}</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div className="bg-indigo-50/60 p-3.5 rounded-xl border border-indigo-100 text-[11px] text-indigo-900 leading-relaxed">
-                📊 <span className="font-bold">Info Transparansi:</span> Laporan ini disinkronkan secara real-time ke Portal SIAS untuk pertanggungjawaban publik dan audit internal sekolah.
+                <span className="font-bold">Info Transparansi:</span> Laporan realisasi dan rincian pengembalian dana ke kas negara/daerah disinkronkan secara real-time ke Portal SIAS untuk pertanggungjawaban publik.
               </div>
             </div>
           </div>
@@ -1824,13 +1955,74 @@ export default function TendikPanel({
       {/* TAB CONTENT 6: LAPORAN PENGGUNAAN UANG BOS DAN BOP */}
       {activeTab === 'bos-bop' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
-                <DollarSign className="w-4 h-4 text-indigo-600" />
-                <span>Input Laporan Penggunaan Uang BOS &amp; BOP</span>
-              </h3>
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Pagu Anggaran</p>
+              <p className="text-lg font-black text-slate-900 mt-1 font-mono tabular-nums">
+                Rp {totalAllBosBopBudget.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                BOS: Rp {totalBosBudget.toLocaleString('id-ID')} · BOP: Rp {totalBopBudget.toLocaleString('id-ID')}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs">
+              <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Realisasi Penggunaan</p>
+              <p className="text-lg font-black text-indigo-700 mt-1 font-mono tabular-nums">
+                Rp {totalAllBosBopExpense.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                Serapan: {totalAllBosBopBudget > 0 ? Math.round((totalAllBosBopExpense / totalAllBosBopBudget) * 100) : 0}% dari total anggaran
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-amber-200/80 shadow-xs">
+              <p className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider flex items-center gap-1.5">
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Dikembalikan ke Negara</span>
+              </p>
+              <p className="text-lg font-black text-amber-700 mt-1 font-mono tabular-nums">
+                Rp {totalAllBosBopReturned.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                BOS: Rp {totalBosReturned.toLocaleString('id-ID')} · BOP: Rp {totalBopReturned.toLocaleString('id-ID')}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 border border-emerald-200/80 shadow-xs">
+              <p className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider">Sisa Saldo Bersih</p>
+              <p className="text-lg font-black text-emerald-700 mt-1 font-mono tabular-nums">
+                Rp {totalAllBosBopNetRemaining.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Anggaran dikurangi realisasi &amp; setoran balik
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-indigo-600" />
+                  <span>{editingBosBopId ? 'Edit Laporan Penggunaan & Pengembalian Dana BOS / BOP' : 'Input Laporan Penggunaan & Pengembalian Dana BOS / BOP'}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Catat realisasi anggaran serta detail pengembalian SILPA / sisa dana ke kas negara atau kas daerah.
+                </p>
+              </div>
               <div className="flex items-center gap-2">
+                {editingBosBopId && (
+                  <button
+                    type="button"
+                    onClick={resetBosBopForm}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Batal Edit</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setExportModal({ isOpen: true, type: 'bos-bop', title: 'Unduh Laporan Transparansi BOS & BOP' })}
@@ -1851,85 +2043,211 @@ export default function TendikPanel({
               </div>
             </div>
 
-            <form onSubmit={handleSaveBosBop} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Dana *</label>
-                <select
-                  value={bbFundType}
-                  onChange={(e) => setBbFundType(e.target.value as any)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                >
-                  <option value="BOS">BOS (Bantuan Operasional Sekolah)</option>
-                  <option value="BOP">BOP (Bantuan Operasional Pendidikan)</option>
-                </select>
+            <form onSubmit={handleSaveBosBop} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Dana *</label>
+                  <select
+                    value={bbFundType}
+                    onChange={(e) => {
+                      const nextFund = e.target.value as 'BOS' | 'BOP';
+                      setBbFundType(nextFund);
+                      if (!editingBosBopId) {
+                        setBbReturnDest(nextFund === 'BOS' ? 'Kas Negara (RKUN)' : 'Kas Daerah (RKUD)');
+                      }
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                  >
+                    <option value="BOS">BOS (Bantuan Operasional Sekolah)</option>
+                    <option value="BOP">BOP (Bantuan Operasional Pendidikan)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Periode Laporan *</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Triwulan III 2026"
+                    value={bbPeriod}
+                    onChange={(e) => setBbPeriod(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tahun Anggaran *</label>
+                  <input
+                    type="number"
+                    min={2020}
+                    max={2100}
+                    value={bbYear}
+                    onChange={(e) => setBbYear(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold font-mono tabular-nums focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Jumlah Anggaran (Rp) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Contoh: 150000000"
+                    value={bbBudget}
+                    onChange={(e) => setBbBudget(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-extrabold font-mono tabular-nums focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Realisasi Penggunaan (Rp) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Contoh: 142500000"
+                    value={bbExpense}
+                    onChange={(e) => setBbExpense(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-extrabold font-mono tabular-nums focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                    required
+                  />
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Kategori Penggunaan *</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Sarpras, Gaji Honorarium, Pembelajaran Digital"
+                    value={bbCategory}
+                    onChange={(e) => setBbCategory(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                    required
+                  />
+                </div>
+
+                <div className="lg:col-span-3">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Rincian / Keterangan Penggunaan</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Pembelian proyektor, buku pelajaran, pemeliharaan jaringan Wi-Fi"
+                    value={bbDesc}
+                    onChange={(e) => setBbDesc(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Periode Laporan *</label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Triwulan III 2026"
-                  value={bbPeriod}
-                  onChange={(e) => setBbPeriod(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                  required
-                />
+              {/* Detail Pengembalian Dana ke Negara */}
+              <div className="rounded-2xl border border-amber-200/90 bg-amber-50/40 p-4 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={hasStateReturn}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setHasStateReturn(checked);
+                        if (checked) {
+                          if (!bbReturnDate) setBbReturnDate(new Date().toISOString().split('T')[0]);
+                          if (!bbReturnDest) setBbReturnDest(bbFundType === 'BOS' ? 'Kas Negara (RKUN)' : 'Kas Daerah (RKUD)');
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <Landmark className="w-4 h-4 text-amber-600" />
+                      <span>Terdapat Dana {bbFundType} yang Dikembalikan ke Negara / Kas Daerah</span>
+                    </span>
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 font-mono tabular-nums">
+                    Sisa Bersih: Rp {(
+                      Math.max(0, Number(bbBudget) || 0) -
+                      Math.max(0, Number(bbExpense) || 0) -
+                      (hasStateReturn ? Math.max(0, Number(bbReturnedAmount) || 0) : 0)
+                    ).toLocaleString('id-ID')}
+                  </span>
+                </div>
+
+                {hasStateReturn && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1 border-t border-amber-200/70">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Nominal Dikembalikan (Rp) *</label>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Contoh: 5000000"
+                        value={bbReturnedAmount}
+                        onChange={(e) => setBbReturnedAmount(Number(e.target.value))}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-extrabold font-mono tabular-nums focus:ring-2 focus:ring-amber-500 text-amber-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Tujuan Penyetoran</label>
+                      <select
+                        value={bbReturnDest}
+                        onChange={(e) => setBbReturnDest(e.target.value)}
+                        className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-amber-500 text-slate-800"
+                      >
+                        <option value="Kas Negara (RKUN)">Kas Negara (RKUN)</option>
+                        <option value="Kas Daerah (RKUD)">Kas Daerah (RKUD)</option>
+                        <option value="Rekening BOS Pusat / Kemendikdasmen">Rekening BOS Pusat</option>
+                        <option value="Rekening Kas Lainnya">Rekening Kas Lainnya</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Tanggal Setor Pengembalian</label>
+                      <input
+                        type="date"
+                        value={bbReturnDate}
+                        onChange={(e) => setBbReturnDate(e.target.value)}
+                        className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold font-mono tabular-nums focus:ring-2 focus:ring-amber-500 text-slate-800"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">No. Bukti Setor (NTPN / BPN / STS)</label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: NTPN-429018273645"
+                        value={bbReturnRef}
+                        onChange={(e) => setBbReturnRef(e.target.value)}
+                        className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold font-mono focus:ring-2 focus:ring-amber-500 text-slate-800"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-4">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Detail Penggunaan / Alasan Pengembalian ke Negara *</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Contoh: Pengembalian sisa dana SILPA kegiatan pengadaan TIK yang tidak terserap hingga akhir tahun anggaran sesuai surat setor BPN/NTPN."
+                        value={bbReturnReason}
+                        onChange={(e) => setBbReturnReason(e.target.value)}
+                        className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-amber-500 text-slate-800"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Jumlah Anggaran (Rp) *</label>
-                <input
-                  type="number"
-                  placeholder="Contoh: 150000000"
-                  value={bbBudget}
-                  onChange={(e) => setBbBudget(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-extrabold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Realisasi Penggunaan (Rp) *</label>
-                <input
-                  type="number"
-                  placeholder="Contoh: 142500000"
-                  value={bbExpense}
-                  onChange={(e) => setBbExpense(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-extrabold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                  required
-                />
-              </div>
-
-              <div className="lg:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">Kategori Penggunaan *</label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Sarpras, Gaji Honorarium, Pembelajaran Digital"
-                  value={bbCategory}
-                  onChange={(e) => setBbCategory(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                  required
-                />
-              </div>
-
-              <div className="lg:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">Rincian / Keterangan Laporan</label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Pembelian proyektor, buku pelajaran, Wi-Fi"
-                  value={bbDesc}
-                  onChange={(e) => setBbDesc(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-600 focus:bg-white text-slate-800"
-                />
-              </div>
-
-              <div className="lg:col-span-4 flex justify-end">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {editingBosBopId && (
+                  <button
+                    type="button"
+                    onClick={resetBosBopForm}
+                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                )}
                 <button
                   type="submit"
                   className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Simpan Laporan BOS / BOP</span>
+                  <span>{editingBosBopId ? 'Simpan Perubahan Laporan' : 'Simpan Laporan BOS / BOP'}</span>
                 </button>
               </div>
             </form>
@@ -1937,75 +2255,146 @@ export default function TendikPanel({
 
           {/* Table Reports */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
                 <DollarSign className="w-4 h-4 text-indigo-600" />
-                <span>Rekapitulasi Laporan Transparansi BOS &amp; BOP</span>
+                <span>Rekapitulasi Laporan &amp; Pengembalian Dana BOS / BOP</span>
               </h3>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: `Semua (${bosBopReports.length})` },
+                  { id: 'BOS', label: 'BOS' },
+                  { id: 'BOP', label: 'BOP' },
+                  { id: 'returned', label: `Ada Pengembalian (${bosBopReports.filter(r => (Number(r.returnedToStateAmount) || 0) > 0).length})` }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setBbFilterMode(f.id as any)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      bbFilterMode === f.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {bosBopReports.length === 0 ? (
+            {filteredBosBopReports.length === 0 ? (
               <div className="text-center py-10 text-slate-400 text-xs italic">
-                Belum ada data laporan penggunaan BOS &amp; BOP.
+                {bosBopReports.length === 0
+                  ? 'Belum ada data laporan penggunaan BOS & BOP.'
+                  : 'Tidak ada laporan yang cocok dengan filter terpilih.'}
               </div>
             ) : (
               <div id="table-container-bosbop" className="overflow-x-auto scroll-smooth">
-                  <table className="w-full text-left text-xs min-w-[700px]">
-                    <thead className="bg-slate-50 font-bold text-slate-500 border-b border-slate-200 uppercase tracking-wider text-[10px]">
-                      <tr>
-                        <th className="p-3.5 pl-5">Jenis Dana</th>
-                        <th className="p-3.5">Periode</th>
-                        <th className="p-3.5">Kategori Penggunaan</th>
-                        <th className="p-3.5 text-right">Anggaran</th>
-                        <th className="p-3.5 text-right">Realisasi</th>
-                        <th className="p-3.5 text-right">Sisa Anggaran</th>
-                        <th className="p-3.5 text-center w-20">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-medium">
-                      {bosBopReports.map((report) => {
-                        const remaining = report.budgetTotal - report.expenseTotal;
-                        return (
-                          <tr key={report.id} className="hover:bg-slate-50">
-                            <td className="p-3.5 pl-5">
-                              <span className={`font-black text-[10px] px-2.5 py-0.5 rounded-full ${
-                                report.fundType === 'BOS' ? 'bg-indigo-100 text-indigo-800' : 'bg-cyan-100 text-cyan-800'
-                              }`}>
-                                DANA {report.fundType}
-                              </span>
-                            </td>
-                            <td className="p-3.5 font-bold text-slate-800">{report.period} ({report.year})</td>
-                            <td className="p-3.5 text-slate-700">{report.category}</td>
-                            <td className="p-3.5 text-right font-mono font-bold text-slate-700">
-                              Rp {report.budgetTotal.toLocaleString('id-ID')}
-                            </td>
-                            <td className="p-3.5 text-right font-mono font-bold text-indigo-700">
-                              Rp {report.expenseTotal.toLocaleString('id-ID')}
-                            </td>
-                            <td className="p-3.5 text-right font-mono font-extrabold text-emerald-700">
-                              Rp {remaining.toLocaleString('id-ID')}
-                            </td>
-                            <td className="p-3.5 text-center">
+                <table className="w-full text-left text-xs min-w-[920px]">
+                  <thead className="bg-slate-50 font-bold text-slate-500 border-b border-slate-200 uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="p-3.5 pl-5">Jenis &amp; Periode</th>
+                      <th className="p-3.5">Kategori &amp; Rincian</th>
+                      <th className="p-3.5 text-right">Anggaran</th>
+                      <th className="p-3.5 text-right">Realisasi</th>
+                      <th className="p-3.5 text-right">Dikembalikan ke Negara</th>
+                      <th className="p-3.5 text-right">Sisa Bersih</th>
+                      <th className="p-3.5 text-center w-28">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {filteredBosBopReports.map((report) => {
+                      const returnedAmt = Number(report.returnedToStateAmount) || 0;
+                      const netRemaining = (Number(report.budgetTotal) || 0) - (Number(report.expenseTotal) || 0) - returnedAmt;
+                      return (
+                        <tr key={report.id} className="hover:bg-slate-50">
+                          <td className="p-3.5 pl-5 align-top">
+                            <span className={`inline-block font-black text-[10px] px-2.5 py-0.5 rounded-full ${
+                              report.fundType === 'BOS' ? 'bg-indigo-100 text-indigo-800' : 'bg-cyan-100 text-cyan-800'
+                            }`}>
+                              DANA {report.fundType}
+                            </span>
+                            <div className="font-bold text-slate-800 mt-1">{report.period}</div>
+                            <div className="text-[11px] text-slate-400 tabular-nums">TA {report.year} · {report.updatedAt || '-'}</div>
+                          </td>
+                          <td className="p-3.5 align-top max-w-[260px]">
+                            <div className="font-bold text-slate-800">{report.category}</div>
+                            {report.description && (
+                              <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{report.description}</p>
+                            )}
+                            {returnedAmt > 0 && report.returnReason && (
+                              <p className="text-[11px] text-amber-800 mt-1 line-clamp-2">
+                                <span className="font-bold">Pengembalian:</span> {report.returnReason}
+                              </p>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-right font-mono tabular-nums font-bold text-slate-700 align-top whitespace-nowrap">
+                            Rp {report.budgetTotal.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-3.5 text-right font-mono tabular-nums font-bold text-indigo-700 align-top whitespace-nowrap">
+                            Rp {report.expenseTotal.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-3.5 text-right align-top whitespace-nowrap">
+                            {returnedAmt > 0 ? (
+                              <div>
+                                <div className="font-mono tabular-nums font-extrabold text-amber-700">
+                                  Rp {returnedAmt.toLocaleString('id-ID')}
+                                </div>
+                                <div className="text-[10px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                                  {report.returnDate || '-'}{report.returnReferenceNo ? ` · ${report.returnReferenceNo}` : ''}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 font-mono">—</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-right font-mono tabular-nums font-extrabold text-emerald-700 align-top whitespace-nowrap">
+                            Rp {netRemaining.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-3.5 text-center align-top">
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedBosBopDetail(report)}
+                                className="text-indigo-600 hover:text-indigo-800 p-1.5 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer"
+                                title="Lihat Detail Penggunaan & Pengembalian"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              {onUpdateBosBopReport && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditBosBop(report)}
+                                  className="text-amber-600 hover:text-amber-800 p-1.5 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                                  title="Edit Laporan / Rincian Pengembalian"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
                                   triggerConfirm('Hapus Laporan', `Hapus laporan ${report.fundType} - ${report.period}?`, () => {
                                     onDeleteBosBopReport(report.id);
+                                    if (editingBosBopId === report.id) resetBosBopForm();
                                     setSuccessMsg('Laporan berhasil dihapus.');
                                     setTimeout(() => setSuccessMsg(''), 3000);
                                   });
                                 }}
                                 className="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                                title="Hapus Laporan"
                               >
-                                <Trash2 className="w-4 h-4 mx-auto" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
@@ -2645,6 +3034,156 @@ export default function TendikPanel({
           </div>
         </div>
       )}
+      {/* DETAIL MODAL: BOS / BOP & PENGEMBALIAN DANA KE NEGARA */}
+      {selectedBosBopDetail && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <span className={`inline-block font-black text-[10px] px-2.5 py-0.5 rounded-full ${
+                  selectedBosBopDetail.fundType === 'BOS' ? 'bg-indigo-100 text-indigo-800' : 'bg-cyan-100 text-cyan-800'
+                }`}>
+                  DANA {selectedBosBopDetail.fundType}
+                </span>
+                <h3 className="text-base font-black text-slate-900 mt-1">
+                  Detail Penggunaan &amp; Pengembalian Dana {selectedBosBopDetail.period} ({selectedBosBopDetail.year})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Dicatat oleh {selectedBosBopDetail.recordedBy || 'Tendik'} · Diperbarui {selectedBosBopDetail.updatedAt || '-'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBosBopDetail(null)}
+                className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                aria-label="Tutup detail"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+              {/* Financial Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Anggaran</span>
+                  <span className="text-sm font-black text-slate-800 font-mono tabular-nums mt-0.5 block">
+                    Rp {(Number(selectedBosBopDetail.budgetTotal) || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-100">
+                  <span className="text-[10px] font-bold uppercase text-indigo-600 block">Realisasi</span>
+                  <span className="text-sm font-black text-indigo-800 font-mono tabular-nums mt-0.5 block">
+                    Rp {(Number(selectedBosBopDetail.expenseTotal) || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80">
+                  <span className="text-[10px] font-bold uppercase text-amber-700 block">Ke Negara</span>
+                  <span className="text-sm font-black text-amber-800 font-mono tabular-nums mt-0.5 block">
+                    Rp {(Number(selectedBosBopDetail.returnedToStateAmount) || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/80">
+                  <span className="text-[10px] font-bold uppercase text-emerald-700 block">Sisa Bersih</span>
+                  <span className="text-sm font-black text-emerald-800 font-mono tabular-nums mt-0.5 block">
+                    Rp {(
+                      (Number(selectedBosBopDetail.budgetTotal) || 0) -
+                      (Number(selectedBosBopDetail.expenseTotal) || 0) -
+                      (Number(selectedBosBopDetail.returnedToStateAmount) || 0)
+                    ).toLocaleString('id-ID')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Penggunaan Umum */}
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  Kategori &amp; Rincian Penggunaan Dana
+                </h4>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                  <p className="text-xs font-bold text-slate-800">{selectedBosBopDetail.category}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {selectedBosBopDetail.description || 'Tidak ada keterangan penggunaan tambahan.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Detail Pengembalian Dana ke Negara */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-700 flex items-center gap-1.5">
+                  <Landmark className="w-3.5 h-3.5" />
+                  <span>Detail Pengembalian Dana ke Negara / Kas Daerah</span>
+                </h4>
+                {(Number(selectedBosBopDetail.returnedToStateAmount) || 0) > 0 ? (
+                  <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Nominal Setor Balik</span>
+                        <span className="font-black text-amber-800 font-mono tabular-nums">
+                          Rp {(Number(selectedBosBopDetail.returnedToStateAmount) || 0).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Rekening Tujuan</span>
+                        <span className="font-bold text-slate-800">
+                          {selectedBosBopDetail.returnDestination || (selectedBosBopDetail.fundType === 'BOS' ? 'Kas Negara (RKUN)' : 'Kas Daerah (RKUD)')}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Tanggal Penyetoran</span>
+                        <span className="font-bold text-slate-800 font-mono tabular-nums">
+                          {selectedBosBopDetail.returnDate || '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Nomor Bukti Setor (NTPN / BPN / STS)</span>
+                        <span className="font-bold text-slate-800 font-mono">
+                          {selectedBosBopDetail.returnReferenceNo || '-'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="pt-2 border-t border-amber-200/70">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Alasan / Rincian Penggunaan Dana Dikembalikan</span>
+                      <p className="text-slate-700 leading-relaxed">
+                        {selectedBosBopDetail.returnReason || '-'}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500">
+                    Tidak ada dana yang dikembalikan ke negara/kas daerah pada laporan periode ini.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              {onUpdateBosBopReport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedBosBopDetail;
+                    setSelectedBosBopDetail(null);
+                    handleEditBosBop(target);
+                  }}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>{(Number(selectedBosBopDetail.returnedToStateAmount) || 0) > 0 ? 'Edit Rincian' : 'Tambah Pengembalian Negara'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedBosBopDetail(null)}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ExportDateFilterModal
         isOpen={exportModal.isOpen}
         title={exportModal.title}

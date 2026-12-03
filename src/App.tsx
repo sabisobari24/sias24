@@ -3332,16 +3332,25 @@ export default function App({ initialMode }: AppProps = {}) {
     const newItem: BosBopReport = { ...item, id: 'bos-' + Date.now() };
     setBosBopReports((prev) => {
       const next = [newItem, ...prev];
-      localStorage.setItem('siakad_bos_bop_reports', JSON.stringify(next));
+      safeLocalStorageSet('siakad_bos_bop_reports', JSON.stringify(next));
       return next;
     });
     saveDocument('bos_bop_reports', newItem.id, newItem).catch(err => console.error(err));
   };
 
+  const handleUpdateBosBopReport = (item: BosBopReport) => {
+    setBosBopReports((prev) => {
+      const next = prev.map((r) => (r.id === item.id ? item : r));
+      safeLocalStorageSet('siakad_bos_bop_reports', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('bos_bop_reports', item.id, item).catch(err => console.error(err));
+  };
+
   const handleDeleteBosBopReport = (id: string) => {
     setBosBopReports((prev) => {
       const next = prev.filter((i) => i.id !== id);
-      localStorage.setItem('siakad_bos_bop_reports', JSON.stringify(next));
+      safeLocalStorageSet('siakad_bos_bop_reports', JSON.stringify(next));
       return next;
     });
     deleteDocument('bos_bop_reports', id).catch(err => console.error(err));
@@ -6892,6 +6901,7 @@ export default function App({ initialMode }: AppProps = {}) {
                             onUpdateInventoryLoan={handleUpdateInventoryLoan}
                             onDeleteInventoryLoan={handleDeleteInventoryLoan}
                             onAddBosBopReport={handleAddBosBopReport}
+                            onUpdateBosBopReport={handleUpdateBosBopReport}
                             onDeleteBosBopReport={handleDeleteBosBopReport}
                             digitalBooks={digitalBooks}
                             libraryBookLoans={libraryBookLoans}

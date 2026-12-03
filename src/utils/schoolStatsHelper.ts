@@ -79,8 +79,10 @@ export interface PublicSchoolStats {
     year: number;
     bosBudget: number;
     bosExpense: number;
+    bosReturnedToState: number;
     bopBudget: number;
     bopExpense: number;
+    bopReturnedToState: number;
     allocations: Array<{
       category: string;
       amount: number;
@@ -233,8 +235,10 @@ export function computePublicSchoolStats(params: {
 
   let bosBudget = 0;
   let bosExpense = 0;
+  let bosReturnedToState = 0;
   let bopBudget = 0;
   let bopExpense = 0;
+  let bopReturnedToState = 0;
   let latestYear = new Date().getFullYear();
   const allocationMap = new Map<string, number>();
 
@@ -242,6 +246,7 @@ export function computePublicSchoolStats(params: {
     if (!r) continue;
     const budget = Number(r.budgetTotal) || 0;
     const expense = Number(r.expenseTotal) || 0;
+    const returned = Math.max(0, Number(r.returnedToStateAmount) || 0);
     const yr = Number(r.year);
     if (Number.isFinite(yr) && yr > 2000) {
       latestYear = Math.max(latestYear, yr);
@@ -249,9 +254,11 @@ export function computePublicSchoolStats(params: {
     if (r.fundType === 'BOS') {
       bosBudget += budget;
       bosExpense += expense;
+      bosReturnedToState += returned;
     } else if (r.fundType === 'BOP') {
       bopBudget += budget;
       bopExpense += expense;
+      bopReturnedToState += returned;
     }
     const cat = String(r.category || '').trim() || `Dana ${r.fundType || 'Operasional'}`;
     allocationMap.set(cat, (allocationMap.get(cat) || 0) + expense);
@@ -337,8 +344,10 @@ export function computePublicSchoolStats(params: {
       year: latestYear,
       bosBudget,
       bosExpense,
+      bosReturnedToState,
       bopBudget,
       bopExpense,
+      bopReturnedToState,
       allocations,
     },
     alumni: {

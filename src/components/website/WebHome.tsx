@@ -190,10 +190,14 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
     year: new Date().getFullYear(),
     bosBudget: 0,
     bosExpense: 0,
+    bosReturnedToState: 0,
     bopBudget: 0,
     bopExpense: 0,
+    bopReturnedToState: 0,
     allocations: [],
   };
+  const bosReturned = liveBosBop.bosReturnedToState ?? 0;
+  const bopReturned = liveBosBop.bopReturnedToState ?? 0;
   const liveAlumni = studentStats?.alumni ?? {
     totalAlumni: 0,
     negeriCount: 0,
@@ -1362,7 +1366,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 <span className="w-3 h-3 rounded-full bg-indigo-600 shrink-0"></span>
                 <span>Dana BOS (Operasional Sekolah)</span>
               </span>
-              <span className="font-black text-indigo-700 font-mono text-xs sm:text-sm">
+              <span className="font-black text-indigo-700 font-mono tabular-nums text-xs sm:text-sm">
                 {formatRupiahFull(liveBosBop.bosExpense)}{' '}
                 <span className="text-[10px] font-normal text-slate-400">/ {formatRupiahFull(liveBosBop.bosBudget)}</span>
               </span>
@@ -1377,9 +1381,16 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 style={{ width: `${bosPct}%`, transformOrigin: 'left' }}
               />
             </div>
-            <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
+            <div className="flex flex-wrap justify-between items-center gap-2 text-[10px] font-bold text-slate-500 tabular-nums">
               <span className="text-indigo-700 font-black">Terserap: {bosPct}%</span>
-              <span>Sisa: {formatRupiahFull(Math.max(0, liveBosBop.bosBudget - liveBosBop.bosExpense))}</span>
+              <div className="flex flex-wrap items-center gap-3">
+                {bosReturned > 0 && (
+                  <span className="text-amber-700">
+                    Dikembalikan ke Negara: {formatRupiahFull(bosReturned)}
+                  </span>
+                )}
+                <span>Sisa Bersih: {formatRupiahFull(Math.max(0, liveBosBop.bosBudget - liveBosBop.bosExpense - bosReturned))}</span>
+              </div>
             </div>
           </div>
 
@@ -1390,7 +1401,7 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 <span className="w-3 h-3 rounded-full bg-cyan-600 shrink-0"></span>
                 <span>Dana BOP (Operasional Pendidikan)</span>
               </span>
-              <span className="font-black text-cyan-700 font-mono text-xs sm:text-sm">
+              <span className="font-black text-cyan-700 font-mono tabular-nums text-xs sm:text-sm">
                 {formatRupiahFull(liveBosBop.bopExpense)}{' '}
                 <span className="text-[10px] font-normal text-slate-400">/ {formatRupiahFull(liveBosBop.bopBudget)}</span>
               </span>
@@ -1405,9 +1416,16 @@ export default function WebHome({ onNavigateToTab, totalStudents, totalTeachers,
                 style={{ width: `${bopPct}%`, transformOrigin: 'left' }}
               />
             </div>
-            <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
+            <div className="flex flex-wrap justify-between items-center gap-2 text-[10px] font-bold text-slate-500 tabular-nums">
               <span className="text-cyan-700 font-black">Terserap: {bopPct}%</span>
-              <span>Sisa: {formatRupiahFull(Math.max(0, liveBosBop.bopBudget - liveBosBop.bopExpense))}</span>
+              <div className="flex flex-wrap items-center gap-3">
+                {bopReturned > 0 && (
+                  <span className="text-amber-700">
+                    Dikembalikan ke Negara: {formatRupiahFull(bopReturned)}
+                  </span>
+                )}
+                <span>Sisa Bersih: {formatRupiahFull(Math.max(0, liveBosBop.bopBudget - liveBosBop.bopExpense - bopReturned))}</span>
+              </div>
             </div>
           </div>
         </div>

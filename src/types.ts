@@ -533,6 +533,11 @@ export interface BosBopReport {
   year: number;
   budgetTotal: number;
   expenseTotal: number;
+  returnedToStateAmount?: number; // Jumlah dana yang dikembalikan ke negara / kas daerah (Rp)
+  returnDate?: string; // Tanggal setor pengembalian dana (YYYY-MM-DD)
+  returnReferenceNo?: string; // Nomor bukti setor (NTPN / BPN / STS)
+  returnDestination?: string; // Tujuan penyetoran: Kas Negara (RKUN) / Kas Daerah (RKUD) / Lainnya
+  returnReason?: string; // Alasan & rincian penggunaan dana yang dikembalikan ke negara
   category: string;
   description: string;
   recordedBy: string;
