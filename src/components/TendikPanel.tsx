@@ -9,7 +9,9 @@ import {
   NomorSurat,
   InventoryItem,
   InventoryLoan,
-  BosBopReport
+  BosBopReport,
+  DigitalBook,
+  LibraryBookLoan
 } from '../types';
 import {
   FileCheck,
@@ -57,6 +59,7 @@ import { getSchoolClassName } from '../utils/classUtils';
 import ConfirmModal from './ConfirmModal';
 import ExportDateFilterModal from './ExportDateFilterModal';
 import { ExportDateRange } from '../utils/exportDateFilter';
+import TendikLibraryManager from './library/TendikLibraryManager';
 
 interface TendikPanelProps {
   teacher: Teacher;
@@ -81,6 +84,14 @@ interface TendikPanelProps {
   onDeleteInventoryLoan?: (id: string) => void;
   onAddBosBopReport: (item: Omit<BosBopReport, 'id'>) => void;
   onDeleteBosBopReport: (id: string) => void;
+  digitalBooks?: DigitalBook[];
+  libraryBookLoans?: LibraryBookLoan[];
+  onAddDigitalBook?: (book: Omit<DigitalBook, 'id'>) => void;
+  onUpdateDigitalBook?: (book: DigitalBook) => void;
+  onDeleteDigitalBook?: (id: string) => void;
+  onAddLibraryBookLoan?: (loan: Omit<LibraryBookLoan, 'id'>) => void;
+  onUpdateLibraryBookLoan?: (loan: LibraryBookLoan) => void;
+  onDeleteLibraryBookLoan?: (id: string) => void;
   headmasterName: string;
 }
 
@@ -107,16 +118,24 @@ export default function TendikPanel({
   onDeleteInventoryLoan,
   onAddBosBopReport,
   onDeleteBosBopReport,
+  digitalBooks = [],
+  libraryBookLoans = [],
+  onAddDigitalBook,
+  onUpdateDigitalBook,
+  onDeleteDigitalBook,
+  onAddLibraryBookLoan,
+  onUpdateLibraryBookLoan,
+  onDeleteLibraryBookLoan,
   headmasterName,
   activeTab: propActiveTab,
   onTabChange
 }: TendikPanelProps & {
-  activeTab?: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop';
-  onTabChange?: (tab: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop') => void;
+  activeTab?: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop' | 'perpus-digital';
+  onTabChange?: (tab: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop' | 'perpus-digital') => void;
 }) {
-  const [internalTab, setInternalTab] = useState<'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop'>('ringkasan');
+  const [internalTab, setInternalTab] = useState<'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop' | 'perpus-digital'>('ringkasan');
   const activeTab = propActiveTab !== undefined ? propActiveTab : internalTab;
-  const setActiveTab = (tab: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop') => {
+  const setActiveTab = (tab: 'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop' | 'perpus-digital') => {
     setInternalTab(tab);
     if (onTabChange) onTabChange(tab);
   };
@@ -789,7 +808,7 @@ export default function TendikPanel({
             <span>Sistem Layanan Administrasi &amp; Sarpras (Tendik)</span>
           </h1>
           <p className="text-xs sm:text-sm text-teal-100 max-w-2xl leading-relaxed">
-            Pengelolaan Pemberkasan Siswa, Pendataan KJP Plus, Agenda Nomor Surat, Inventarisasi Barang, serta Laporan Transparansi BOS &amp; BOP.
+            Pengelolaan Pemberkasan Siswa, Pendataan KJP Plus, Agenda Nomor Surat, Inventarisasi Barang, Perpus Digital &amp; Peminjaman Buku, serta Laporan Transparansi BOS &amp; BOP.
           </p>
         </div>
 
@@ -2276,6 +2295,24 @@ export default function TendikPanel({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB PERPUS DIGITAL & ADMINISTRASI PEMINJAMAN BUKU */}
+      {activeTab === 'perpus-digital' && (
+        <TendikLibraryManager
+          teacher={teacher}
+          students={students}
+          classes={classes}
+          digitalBooks={digitalBooks}
+          libraryBookLoans={libraryBookLoans}
+          onAddDigitalBook={onAddDigitalBook || (() => {})}
+          onUpdateDigitalBook={onUpdateDigitalBook || (() => {})}
+          onDeleteDigitalBook={onDeleteDigitalBook || (() => {})}
+          onAddLibraryBookLoan={onAddLibraryBookLoan || (() => {})}
+          onUpdateLibraryBookLoan={onUpdateLibraryBookLoan || (() => {})}
+          onDeleteLibraryBookLoan={onDeleteLibraryBookLoan || (() => {})}
+          headmasterName={headmasterName}
+        />
       )}
 
       </div>

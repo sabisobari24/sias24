@@ -114,6 +114,60 @@ service cloud.firestore {
         isSafeOptionalText(data, 'recordedBy', 120);
     }
 
+    function isValidDigitalBook(data) {
+      return data.keys().hasAll(['id', 'title', 'author', 'category', 'fileUrl', 'fileType', 'isPublished', 'uploadedBy', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'author', 'publisher', 'publicationYear', 'isbn',
+          'category', 'description', 'coverUrl', 'fileUrl', 'fileType',
+          'targetGrade', 'pageCount', 'isPublished', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 && isCleanText(data.id) &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 250 && isCleanText(data.title) &&
+        data.author is string && data.author.size() > 0 && data.author.size() <= 180 && isCleanText(data.author) &&
+        data.category is string && data.category.size() > 0 && data.category.size() <= 80 && isCleanText(data.category) &&
+        data.fileUrl is string && data.fileUrl.size() > 0 && data.fileUrl.size() <= 500000 && isCleanText(data.fileUrl) &&
+        data.fileType in ['pdf', 'epub', 'link'] &&
+        data.isPublished is bool &&
+        data.uploadedBy is string && data.uploadedBy.size() <= 150 && isCleanText(data.uploadedBy) &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        (!('targetGrade' in data) || data.targetGrade == null || data.targetGrade in ['Semua Kelas', 'Kelas 7', 'Kelas 8', 'Kelas 9']) &&
+        (!('publicationYear' in data) || data.publicationYear == null || (data.publicationYear is number && data.publicationYear >= 1900 && data.publicationYear <= 2100)) &&
+        (!('pageCount' in data) || data.pageCount == null || (data.pageCount is number && data.pageCount >= 0 && data.pageCount <= 10000)) &&
+        isSafeOptionalText(data, 'publisher', 180) &&
+        isSafeOptionalText(data, 'isbn', 60) &&
+        isSafeOptionalText(data, 'description', 2000) &&
+        (!('coverUrl' in data) || data.coverUrl == null || (data.coverUrl is string && data.coverUrl.size() <= 350000 && isCleanText(data.coverUrl))) &&
+        isSafeOptionalText(data, 'updatedAt', 50);
+    }
+
+    function isValidLibraryBookLoan(data) {
+      return data.keys().hasAll(['id', 'loanCode', 'studentId', 'studentName', 'bookTitle', 'bookCategory', 'quantity', 'borrowDate', 'dueDate', 'status', 'recordedBy']) &&
+        data.keys().hasOnly([
+          'id', 'loanCode', 'studentId', 'studentName', 'studentNisn', 'classId',
+          'bookTitle', 'bookCode', 'bookCategory', 'quantity',
+          'borrowDate', 'dueDate', 'returnDate', 'status', 'conditionOnReturn',
+          'notes', 'recordedBy', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 && isCleanText(data.id) &&
+        data.loanCode is string && data.loanCode.size() > 0 && data.loanCode.size() <= 60 && isCleanText(data.loanCode) &&
+        data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 128 && isCleanText(data.studentId) &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 && isCleanText(data.studentName) &&
+        data.bookTitle is string && data.bookTitle.size() > 0 && data.bookTitle.size() <= 250 && isCleanText(data.bookTitle) &&
+        data.bookCategory is string && data.bookCategory.size() > 0 && data.bookCategory.size() <= 80 && isCleanText(data.bookCategory) &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 50 &&
+        data.borrowDate is string && data.borrowDate.size() <= 30 &&
+        data.dueDate is string && data.dueDate.size() <= 30 &&
+        data.status in ['Dipinjam', 'Dikembalikan', 'Terlambat', 'Hilang/Rusak'] &&
+        data.recordedBy is string && data.recordedBy.size() <= 150 && isCleanText(data.recordedBy) &&
+        (!('conditionOnReturn' in data) || data.conditionOnReturn == null || data.conditionOnReturn in ['Baik', 'Rusak Ringan', 'Rusak Berat', 'Hilang']) &&
+        isSafeOptionalText(data, 'studentNisn', 30) &&
+        isSafeOptionalText(data, 'classId', 128) &&
+        isSafeOptionalText(data, 'bookCode', 60) &&
+        isSafeOptionalText(data, 'returnDate', 30) &&
+        isSafeOptionalText(data, 'notes', 500) &&
+        isSafeOptionalText(data, 'updatedAt', 50);
+    }
+
     function isValidTeacher(data) {
       return data.keys().hasAll(['id', 'name', 'nip', 'role']) &&
         data.keys().hasOnly([
@@ -607,6 +661,19 @@ service cloud.firestore {
       allow get, list: if true;
       allow create, update: if isValidId(alumniId) && isValidAlumni(incoming());
       allow delete: if isValidId(alumniId);
+    }
+
+    // 20. Perpus Digital (Katalog Buku Digital & Administrasi Peminjaman Buku Perpus)
+    match /library_books/{bookId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(bookId) && isValidDigitalBook(incoming());
+      allow delete: if isValidId(bookId);
+    }
+
+    match /library_book_loans/{loanId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(loanId) && isValidLibraryBookLoan(incoming());
+      allow delete: if isValidId(loanId);
     }
   }
 }

@@ -49,6 +49,8 @@ export const ALL_SIAS_COLLECTIONS = [
   'pkks_assessments',
   'cbt_email_verifications',
   'alumni',
+  'library_books',
+  'library_book_loans',
 ] as const;
 
 const XL_COLLECTIONS = new Set<string>([
@@ -57,6 +59,7 @@ const XL_COLLECTIONS = new Set<string>([
   'pkks_evidences',
   'question_banks',
   'attendance',
+  'library_books',
 ]);
 
 const HEAVY_COLLECTIONS = new Set<string>([
@@ -67,6 +70,7 @@ const HEAVY_COLLECTIONS = new Set<string>([
   'question_banks',
   'pkks_evidences',
   'web_content',
+  'library_books',
 ]);
 
 const STATIC_SWR_COLLECTIONS = new Set<string>([
@@ -100,6 +104,7 @@ const STUDENT_DELTA_COLLECTIONS = [
   'pemberkasan_schedules',
   'elearning_materials',
   'student_achievements',
+  'library_books',
 ];
 
 const SCOPED_STUDENT_COLLECTIONS = new Set<string>([
@@ -113,6 +118,7 @@ const SCOPED_STUDENT_COLLECTIONS = new Set<string>([
   'eco_deposits',
   'eco_redemptions',
   'elearning_progress',
+  'library_book_loans',
 ]);
 
 export interface SupabasePoolerStatus {

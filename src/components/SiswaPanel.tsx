@@ -15,7 +15,9 @@ import {
   PemberkasanSchedule,
   ELearningMaterial,
   StudentLearningProgress,
-  StudentExamSubmission
+  StudentExamSubmission,
+  DigitalBook,
+  LibraryBookLoan
 } from '../types';
 import {
   User,
@@ -69,6 +71,7 @@ import { downloadSingleStudentCardPDF } from '../utils/cardPdfHelper';
 import ELearningPanel from './ELearningPanel';
 import { EcoTiketPanel } from './eco/EcoTiketPanel';
 import { EcoCertificateModal } from './eco/EcoCertificateModal';
+import StudentDigitalLibrary from './library/StudentDigitalLibrary';
 import { fileToBase64, convertGoogleDriveLink, compressImageFile } from '../utils/imageHelper';
 import { getSchoolClassName, isSameClass } from '../utils/classUtils';
 import { printCertificate, printTablePDF } from '../utils/printHelper';
@@ -147,8 +150,8 @@ interface SiswaPanelProps {
   bimbinganSchedules: BimbinganSchedule[];
   studentAchievements?: StudentAchievement[];
   pemberkasanSchedules?: PemberkasanSchedule[];
-  activeTabOverride?: 'profil' | 'elearning' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket' | null;
-  onTabChange?: (tab: 'profil' | 'elearning' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket') => void;
+  activeTabOverride?: 'profil' | 'elearning' | 'perpus-digital' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket' | null;
+  onTabChange?: (tab: 'profil' | 'elearning' | 'perpus-digital' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket') => void;
   cbtBypassPin?: string;
   headmasterName?: string;
   schoolName?: string;
@@ -157,6 +160,8 @@ interface SiswaPanelProps {
   elearningMaterials?: ELearningMaterial[];
   elearningProgress?: StudentLearningProgress[];
   onUpdateProgress?: (p: StudentLearningProgress) => void;
+  digitalBooks?: DigitalBook[];
+  libraryBookLoans?: LibraryBookLoan[];
 
   // ECo-Tiket & Duta Kebersihan Props
   allStudents?: Student[];
@@ -196,6 +201,8 @@ export default function SiswaPanel({
   elearningMaterials = [],
   elearningProgress = [],
   onUpdateProgress,
+  digitalBooks = [],
+  libraryBookLoans = [],
   allStudents = [],
   ecoCategories = [],
   ecoDeposits = [],
@@ -206,10 +213,10 @@ export default function SiswaPanel({
   onRedeemEcoReward,
   onRedeemEcoViolations,
 }: SiswaPanelProps) {
-  const [internalActiveTab, setInternalActiveTab] = useState<'profil' | 'elearning' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket'>('profil');
+  const [internalActiveTab, setInternalActiveTab] = useState<'profil' | 'elearning' | 'perpus-digital' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket'>('profil');
   const [previewPhotoRecord, setPreviewPhotoRecord] = useState<Attendance | null>(null);
   const activeTab = activeTabOverride ? activeTabOverride : internalActiveTab;
-  const setActiveTab = (tab: 'profil' | 'elearning' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket') => {
+  const setActiveTab = (tab: 'profil' | 'elearning' | 'perpus-digital' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'eco-tiket') => {
     setInternalActiveTab(tab);
     if (onTabChange) onTabChange(tab);
   };
@@ -2566,6 +2573,16 @@ export default function SiswaPanel({
             teachers={teachers}
             onUpdateProgress={onUpdateProgress}
             headmasterName={headmasterName}
+          />
+        )}
+
+        {/* PERPUS DIGITAL & PANTAU PINJAMAN BUKU */}
+        {activeTab === 'perpus-digital' && (
+          <StudentDigitalLibrary
+            student={student}
+            classes={classes}
+            digitalBooks={digitalBooks}
+            libraryBookLoans={libraryBookLoans}
           />
         )}
 

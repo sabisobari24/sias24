@@ -749,3 +749,56 @@ export interface AlumniRecord {
   updatedAt?: string;
 }
 
+// ==========================================
+// Perpus Digital & Administrasi Peminjaman Buku Perpustakaan Sekolah
+// ==========================================
+export type LibraryBookCategory =
+  | 'Buku Pelajaran'
+  | 'Fiksi & Sastra'
+  | 'Ensiklopedia & Referensi'
+  | 'Sains & Teknologi'
+  | 'Sejarah & Budaya'
+  | 'Pengembangan Diri'
+  | 'Keagamaan'
+  | 'Lainnya';
+
+export interface DigitalBook {
+  id: string;
+  title: string;
+  author: string;
+  publisher?: string;
+  publicationYear?: number;
+  isbn?: string;
+  category: string;
+  description?: string;
+  coverUrl?: string;
+  fileUrl: string;
+  fileType: 'pdf' | 'epub' | 'link';
+  targetGrade?: 'Semua Kelas' | 'Kelas 7' | 'Kelas 8' | 'Kelas 9';
+  pageCount?: number;
+  isPublished: boolean;
+  uploadedBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface LibraryBookLoan {
+  id: string;
+  loanCode: string;
+  studentId: string;
+  studentName: string;
+  studentNisn: string;
+  classId: string;
+  bookTitle: string;
+  bookCode?: string;
+  bookCategory: string;
+  quantity: number;
+  borrowDate: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  returnDate?: string; // YYYY-MM-DD
+  status: 'Dipinjam' | 'Dikembalikan' | 'Terlambat' | 'Hilang/Rusak';
+  conditionOnReturn?: 'Baik' | 'Rusak Ringan' | 'Rusak Berat' | 'Hilang';
+  notes?: string;
+  recordedBy: string;
+  updatedAt?: string;
+}

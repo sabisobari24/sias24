@@ -352,6 +352,57 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "name", "nisn", "lastClass", "graduationYear", "destinationType", "destinationLevel", "destinationSchool"]
+    },
+    "DigitalBook": {
+      "title": "Digital Book",
+      "description": "Koleksi buku perpustakaan digital sekolah yang dikelola oleh Tendik untuk diakses siswa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 250 },
+        "author": { "type": "string", "maxLength": 180 },
+        "publisher": { "type": "string", "maxLength": 180 },
+        "publicationYear": { "type": "number" },
+        "isbn": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "coverUrl": { "type": "string", "maxLength": 350000 },
+        "fileUrl": { "type": "string", "maxLength": 500000 },
+        "fileType": { "type": "string", "enum": ["pdf", "epub", "link"] },
+        "targetGrade": { "type": "string", "enum": ["Semua Kelas", "Kelas 7", "Kelas 8", "Kelas 9"] },
+        "pageCount": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "uploadedBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "title", "author", "category", "fileUrl", "fileType", "isPublished", "uploadedBy", "createdAt"]
+    },
+    "LibraryBookLoan": {
+      "title": "Library Book Loan",
+      "description": "Catatan administrasi peminjaman buku fisik perpustakaan sekolah oleh siswa yang dikelola Tendik",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "loanCode": { "type": "string", "maxLength": 60 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "studentNisn": { "type": "string", "maxLength": 30 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "bookTitle": { "type": "string", "maxLength": 250 },
+        "bookCode": { "type": "string", "maxLength": 60 },
+        "bookCategory": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "borrowDate": { "type": "string", "maxLength": 30 },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "returnDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Dipinjam", "Dikembalikan", "Terlambat", "Hilang/Rusak"] },
+        "conditionOnReturn": { "type": "string", "enum": ["Baik", "Rusak Ringan", "Rusak Berat", "Hilang"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recordedBy": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "loanCode", "studentId", "studentName", "bookTitle", "bookCategory", "quantity", "borrowDate", "dueDate", "status", "recordedBy"]
     }
   },
   "firestore": {
@@ -446,6 +497,14 @@
     "/alumni/{alumniId}": {
       "schema": "Alumni",
       "description": "Data tracking alumni kelas 9 dan keterserapan sekolah negeri maupun swasta"
+    },
+    "/library_books/{bookId}": {
+      "schema": "DigitalBook",
+      "description": "Katalog buku digital perpustakaan sekolah"
+    },
+    "/library_book_loans/{loanId}": {
+      "schema": "LibraryBookLoan",
+      "description": "Administrasi peminjaman dan pengembalian buku perpustakaan sekolah"
     }
   }
 }

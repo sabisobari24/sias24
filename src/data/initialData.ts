@@ -1,4 +1,4 @@
-import { Student, Teacher, SchoolClass, Attendance, ViolationType, StudentViolation, CounselorNote, HomeroomNote, ParentMessage, ExamSchedule, ExamGrade, AbsentTeacher, ImportantEvent, StudentAchievement, PemberkasanSchedule, NomorSurat, InventoryItem, InventoryLoan, BosBopReport, CertificateConfig, SchoolTimeConfig, EcoWasteCategory, EcoReward, EcoWasteDeposit, EcoRedemption, EcoConfig } from '../types';
+import { Student, Teacher, SchoolClass, Attendance, ViolationType, StudentViolation, CounselorNote, HomeroomNote, ParentMessage, ExamSchedule, ExamGrade, AbsentTeacher, ImportantEvent, StudentAchievement, PemberkasanSchedule, NomorSurat, InventoryItem, InventoryLoan, BosBopReport, CertificateConfig, SchoolTimeConfig, EcoWasteCategory, EcoReward, EcoWasteDeposit, EcoRedemption, EcoConfig, DigitalBook, LibraryBookLoan } from '../types';
 
 export const INITIAL_CLASSES: SchoolClass[] = [];
 
@@ -73,6 +73,10 @@ export const INITIAL_CERTIFICATE_CONFIG: CertificateConfig = {
 };
 
 export const INITIAL_INVENTORY_LOANS: InventoryLoan[] = [];
+
+export const INITIAL_DIGITAL_BOOKS: DigitalBook[] = [];
+
+export const INITIAL_LIBRARY_BOOK_LOANS: LibraryBookLoan[] = [];
 
 export const INITIAL_SCHOOL_TIME_CONFIG: SchoolTimeConfig = {
   schoolStartTime: '07:00',

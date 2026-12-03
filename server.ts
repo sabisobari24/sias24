@@ -55,6 +55,7 @@ const MEDIUM_CACHE_COLS = new Set([
   'pemberkasan_schedules',
   'elearning_materials',
   'question_banks',
+  'library_books',
 ]);
 
 function getServerCacheTtlMs(collection: string): number {

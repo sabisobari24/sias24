@@ -53,7 +53,8 @@ import {
   Recycle,
   DoorOpen,
   ClipboardCheck,
-  MessageSquareText
+  MessageSquareText,
+  Library
 } from 'lucide-react';
 import { useDownload } from './context/DownloadContext';
 import UnifiedDownloadMenu from './components/UnifiedDownloadMenu';
@@ -130,7 +131,9 @@ import {
   PkksAssessment,
   AlumniRecord,
   AlumniDestinationType,
-  AlumniDestinationLevel
+  AlumniDestinationLevel,
+  DigitalBook,
+  LibraryBookLoan
 } from './types';
 
 import {
@@ -158,7 +161,9 @@ import {
   INITIAL_ECO_REWARDS,
   INITIAL_ECO_DEPOSITS,
   INITIAL_ECO_REDEMPTIONS,
-  INITIAL_ECO_CONFIG
+  INITIAL_ECO_CONFIG,
+  INITIAL_DIGITAL_BOOKS,
+  INITIAL_LIBRARY_BOOK_LOANS
 } from './data/initialData';
 
 import {
@@ -675,6 +680,20 @@ export default function App({ initialMode }: AppProps = {}) {
       return saved ? JSON.parse(saved) : INITIAL_BOS_BOP_REPORTS;
     } catch { return INITIAL_BOS_BOP_REPORTS; }
   });
+  const [digitalBooks, setDigitalBooks] = useState<DigitalBook[]>(() => {
+    try {
+      const saved = localStorage.getItem('siakad_library_books');
+      const parsed = saved ? JSON.parse(saved) : INITIAL_DIGITAL_BOOKS;
+      return Array.isArray(parsed) ? parsed : INITIAL_DIGITAL_BOOKS;
+    } catch { return INITIAL_DIGITAL_BOOKS; }
+  });
+  const [libraryBookLoans, setLibraryBookLoans] = useState<LibraryBookLoan[]>(() => {
+    try {
+      const saved = localStorage.getItem('siakad_library_book_loans');
+      const parsed = saved ? JSON.parse(saved) : INITIAL_LIBRARY_BOOK_LOANS;
+      return Array.isArray(parsed) ? parsed : INITIAL_LIBRARY_BOOK_LOANS;
+    } catch { return INITIAL_LIBRARY_BOOK_LOANS; }
+  });
 
   // School Time & Late Penalty Config State
   const [schoolTimeConfig, setSchoolTimeConfig] = useState<SchoolTimeConfig>(() => {
@@ -901,14 +920,14 @@ export default function App({ initialMode }: AppProps = {}) {
 
   const [adminTabOverride, setAdminTabOverride] = useState<'ringkasan' | 'siswa' | 'guru' | 'database-settings' | 'setting-cbt' | 'validasi-akun' | 'kelola-web' | 'prestasi' | 'setting-sertifikat' | 'setting-kartu-pelajar' | 'eco-tiket' | 'izin-siswa' | 'pelatih' | 'orang-tua' | 'kelola-pkks' | 'alumni' | null>(null);
 
-  const [siswaTab, setSiswaTab] = useState<'profil' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'elearning' | 'eco-tiket'>('profil');
+  const [siswaTab, setSiswaTab] = useState<'profil' | 'absensi' | 'cbt-ujian' | 'pelanggaran' | 'catatan' | 'elearning' | 'perpus-digital' | 'eco-tiket'>('profil');
   const [orangTuaTab, setOrangTuaTab] = useState<'profil' | 'absensi' | 'pelanggaran' | 'catatan' | 'komunikasi'>('profil');
   const [guruTab, setGuruTab] = useState<'presensi' | 'pelanggaran' | 'riwayat' | 'verifikasi-mandiri' | 'jurnal-harian' | 'jadwal-ujian' | 'guru-wali-view' | 'bank-soal' | 'elearning' | 'izin-siswa' | 'eco-tiket'>('presensi');
   const [waliKelasTab, setWaliKelasTab] = useState<'beranda' | 'catatan' | 'ekskul' | 'prestasi' | 'pesan'>('beranda');
   const [bkTab, setBkTab] = useState<'beranda' | 'bimbingan' | 'jurnal' | 'jadwal' | 'pesan' | 'prestasi'>('beranda');
   const [guruWaliTab, setGuruWaliTab] = useState<'beranda' | 'bimbingan' | 'bimbingan-bk' | 'bakat-minat' | 'pesan'>('beranda');
   const [piketTab, setPiketTab] = useState<'pintu-depan' | 'absensi-piket' | 'guru-absen' | 'kejadian-piket' | 'verifikasi-mandiri' | 'izin-siswa' | 'eco-tiket'>('pintu-depan');
-  const [tendikTab, setTendikTab] = useState<'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop'>('ringkasan');
+  const [tendikTab, setTendikTab] = useState<'ringkasan' | 'pemberkasan' | 'kjp' | 'nomor-surat' | 'inventaris' | 'peminjaman-barang' | 'bos-bop' | 'perpus-digital'>('ringkasan');
   const [pengawasTab, setPengawasTab] = useState<'penilaian' | 'grafik' | 'umpan-balik'>('penilaian');
   const [pkksIndicators, setPkksIndicators] = useState<PkksIndicator[]>(INITIAL_PKKS_INDICATORS);
   const [pkksEvidences, setPkksEvidences] = useState<PkksEvidenceItem[]>([]);
@@ -2030,6 +2049,33 @@ export default function App({ initialMode }: AppProps = {}) {
           safeLocalStorageSet('siakad_bos_bop_reports', JSON.stringify(data));
         }, INITIAL_BOS_BOP_REPORTS)
       );
+    }
+
+    if (isAdmin || isTendik || isSiswa) {
+      registerCleanup(
+        syncCollection<DigitalBook>('library_books', (data) => {
+          setDigitalBooks(data);
+          safeLocalStorageSet('siakad_library_books', JSON.stringify(data));
+        }, INITIAL_DIGITAL_BOOKS)
+      );
+
+      if (isScopedStudentView) {
+        registerCleanup(
+          loadStudentScopedCollection<LibraryBookLoan>(
+            'library_book_loans',
+            'siakad_library_book_loans',
+            setLibraryBookLoans,
+            studentIdentityKeys
+          )
+        );
+      } else if (isAdmin || isTendik) {
+        registerCleanup(
+          syncCollection<LibraryBookLoan>('library_book_loans', (data) => {
+            setLibraryBookLoans(data);
+            safeLocalStorageSet('siakad_library_book_loans', JSON.stringify(data));
+          }, INITIAL_LIBRARY_BOOK_LOANS)
+        );
+      }
     }
 
     if (isAdmin || isGuru || isPiket || isSiswa) {
@@ -3301,6 +3347,62 @@ export default function App({ initialMode }: AppProps = {}) {
     deleteDocument('bos_bop_reports', id).catch(err => console.error(err));
   };
 
+  const handleAddDigitalBook = (book: Omit<DigitalBook, 'id'>) => {
+    const newBook: DigitalBook = { ...book, id: 'book-' + Date.now() };
+    setDigitalBooks((prev) => {
+      const next = [newBook, ...prev];
+      safeLocalStorageSet('siakad_library_books', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('library_books', newBook.id, newBook).catch(err => console.error(err));
+  };
+
+  const handleUpdateDigitalBook = (book: DigitalBook) => {
+    setDigitalBooks((prev) => {
+      const next = prev.map((b) => (b.id === book.id ? book : b));
+      safeLocalStorageSet('siakad_library_books', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('library_books', book.id, book).catch(err => console.error(err));
+  };
+
+  const handleDeleteDigitalBook = (id: string) => {
+    setDigitalBooks((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      safeLocalStorageSet('siakad_library_books', JSON.stringify(next));
+      return next;
+    });
+    deleteDocument('library_books', id).catch(err => console.error(err));
+  };
+
+  const handleAddLibraryBookLoan = (loan: Omit<LibraryBookLoan, 'id'>) => {
+    const newLoan: LibraryBookLoan = { ...loan, id: 'bload-' + Date.now() };
+    setLibraryBookLoans((prev) => {
+      const next = [newLoan, ...prev];
+      safeLocalStorageSet('siakad_library_book_loans', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('library_book_loans', newLoan.id, newLoan).catch(err => console.error(err));
+  };
+
+  const handleUpdateLibraryBookLoan = (loan: LibraryBookLoan) => {
+    setLibraryBookLoans((prev) => {
+      const next = prev.map((l) => (l.id === loan.id ? loan : l));
+      safeLocalStorageSet('siakad_library_book_loans', JSON.stringify(next));
+      return next;
+    });
+    saveDocument('library_book_loans', loan.id, loan).catch(err => console.error(err));
+  };
+
+  const handleDeleteLibraryBookLoan = (id: string) => {
+    setLibraryBookLoans((prev) => {
+      const next = prev.filter((l) => l.id !== id);
+      safeLocalStorageSet('siakad_library_book_loans', JSON.stringify(next));
+      return next;
+    });
+    deleteDocument('library_book_loans', id).catch(err => console.error(err));
+  };
+
   const genUniqueId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   const handleRegisterUser = async (regData: Omit<PendingRegistration, 'id' | 'createdAt'>): Promise<void> => {
@@ -4174,7 +4276,8 @@ export default function App({ initialMode }: AppProps = {}) {
       'bimbingan_journals', 'bimbingan_schedules', 'pending_registrations',
       'student_achievements', 'elearning_materials', 'elearning_progress',
       'pemberkasan_schedules', 'nomor_surat', 'inventory_items', 'inventory_loans',
-      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni'
+      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni',
+      'library_books', 'library_book_loans'
     ];
     await clearAllCollections(collections);
 
@@ -4200,6 +4303,8 @@ export default function App({ initialMode }: AppProps = {}) {
     safeLocalStorageSet('siakad_bimbingan_schedules', JSON.stringify([]));
     safeLocalStorageSet('siakad_pending_registrations', JSON.stringify([]));
     safeLocalStorageSet('siakad_alumni', JSON.stringify([]));
+    safeLocalStorageSet('siakad_library_books', JSON.stringify([]));
+    safeLocalStorageSet('siakad_library_book_loans', JSON.stringify([]));
 
     await syncTable('siakad_violation_types', INITIAL_VIOLATION_TYPES);
     await syncTable('siakad_teachers', preservedAdmin);
@@ -4223,7 +4328,8 @@ export default function App({ initialMode }: AppProps = {}) {
       'bimbingan_journals', 'bimbingan_schedules', 'pending_registrations',
       'student_achievements', 'elearning_materials', 'elearning_progress',
       'pemberkasan_schedules', 'nomor_surat', 'inventory_items', 'inventory_loans',
-      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni'
+      'bos_bop_reports', 'eco_deposits', 'eco_redemptions', 'student_permits', 'alumni',
+      'library_books', 'library_book_loans'
     ];
     await clearAllCollections(collections);
 
@@ -4244,6 +4350,8 @@ export default function App({ initialMode }: AppProps = {}) {
     safeLocalStorageSet('siakad_pending_registrations', JSON.stringify([]));
     safeLocalStorageSet('siakad_student_achievements', JSON.stringify([]));
     safeLocalStorageSet('siakad_alumni', JSON.stringify([]));
+    safeLocalStorageSet('siakad_library_books', JSON.stringify([]));
+    safeLocalStorageSet('siakad_library_book_loans', JSON.stringify([]));
 
     await syncTable('siakad_teachers', finalAdminTeachers);
     handleUpdateHeadmasterName('Dra. Hj. Endah Purwani, M.M.');
@@ -5645,6 +5753,7 @@ export default function App({ initialMode }: AppProps = {}) {
                       {[
                         { id: 'profil', label: 'Profil Siswa', icon: User },
                         { id: 'elearning', label: 'E-Learning', icon: BookOpen },
+                        { id: 'perpus-digital', label: 'Perpus Digital', icon: Library },
                         { id: 'eco-tiket', label: 'ECo-Tiket', icon: Leaf },
                         { id: 'absensi', label: 'Presensi', icon: Calendar },
                         { id: 'cbt-ujian', label: 'Ujian CBT', icon: FileCheck },
@@ -5862,11 +5971,12 @@ export default function App({ initialMode }: AppProps = {}) {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between px-1">
                       <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Menu Tendik (Tata Usaha)</h3>
-                      <span className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-full border border-blue-100">7 Menu</span>
+                      <span className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-full border border-blue-100">8 Menu</span>
                     </div>
                     <div className="max-h-[calc(100vh-280px)] overflow-y-auto pr-1 space-y-1.5 scrollbar-thin">
                       {[
                         { id: 'ringkasan', label: 'Ringkasan TU', icon: TrendingUp },
+                        { id: 'perpus-digital', label: 'Perpus Digital', icon: Library },
                         { id: 'kjp', label: 'Penerima KJP', icon: CreditCard },
                         { id: 'pemberkasan', label: 'Pemberkasan', icon: FileCheck },
                         { id: 'nomor-surat', label: 'Nomor Surat', icon: FileText },
@@ -6080,7 +6190,8 @@ export default function App({ initialMode }: AppProps = {}) {
                         piketTab === 'verifikasi-mandiri' ? 'Verifikasi Presensi Siswa' :
                         'Piket Gerbang & Kehadiran'
                       )}
-                      {activeRole === 'siswa' && 'Dashboard Perkembangan Siswa'}
+                      {activeRole === 'siswa' && (siswaTab === 'perpus-digital' ? 'Perpus Digital Sekolah' : 'Dashboard Perkembangan Siswa')}
+                      {activeRole === 'tendik' && (tendikTab === 'perpus-digital' ? 'Perpus Digital & Peminjaman Buku' : 'Portal Administrasi Tendik')}
                       {activeRole === 'orang_tua' && 'Portal Wali Orang Tua'}
                       {activeRole === 'guru_wali' && 'Portal Pendampingan Guru Wali'}
                     </h1>
@@ -6111,6 +6222,10 @@ export default function App({ initialMode }: AppProps = {}) {
                           piketTab === 'izin-siswa' ? 'Pusat Monitoring Izin Keluar, Toilet & Track Record Siswa' :
                           piketTab === 'eco-tiket' ? 'Pusat Setor Sampah, Tabungan & Poin Lingkungan Sekolah' :
                           'Basis data piket harian sekolah terpadu'
+                        ) : activeRole === 'siswa' && siswaTab === 'perpus-digital' ? (
+                          'Katalog Buku Digital Berbasis Kategori & Pantau Buku Pinjaman Perpustakaan Sekolah'
+                        ) : activeRole === 'tendik' && tendikTab === 'perpus-digital' ? (
+                          'Pengelolaan Katalog Buku Digital & Administrasi Peminjaman Buku Perpustakaan Sekolah'
                         ) :
                         'Basis data sinkron terpadu'
                       }
@@ -6437,6 +6552,8 @@ export default function App({ initialMode }: AppProps = {}) {
                             elearningMaterials={elearningMaterials}
                             elearningProgress={elearningProgress}
                             onUpdateProgress={handleUpdateELearningProgress}
+                            digitalBooks={digitalBooks}
+                            libraryBookLoans={libraryBookLoans}
                             allStudents={sortedStudents}
                             ecoCategories={ecoCategories}
                             ecoDeposits={ecoDeposits}
@@ -6776,6 +6893,14 @@ export default function App({ initialMode }: AppProps = {}) {
                             onDeleteInventoryLoan={handleDeleteInventoryLoan}
                             onAddBosBopReport={handleAddBosBopReport}
                             onDeleteBosBopReport={handleDeleteBosBopReport}
+                            digitalBooks={digitalBooks}
+                            libraryBookLoans={libraryBookLoans}
+                            onAddDigitalBook={handleAddDigitalBook}
+                            onUpdateDigitalBook={handleUpdateDigitalBook}
+                            onDeleteDigitalBook={handleDeleteDigitalBook}
+                            onAddLibraryBookLoan={handleAddLibraryBookLoan}
+                            onUpdateLibraryBookLoan={handleUpdateLibraryBookLoan}
+                            onDeleteLibraryBookLoan={handleDeleteLibraryBookLoan}
                             headmasterName={headmasterName}
                             activeTab={tendikTab}
                             onTabChange={setTendikTab}
@@ -6926,6 +7051,8 @@ export default function App({ initialMode }: AppProps = {}) {
           ] :
           activeRole === 'siswa' ? [
             { id: 'profil', label: 'Profil Lengkap', icon: User },
+            { id: 'elearning', label: 'E-Learning', icon: BookOpen },
+            { id: 'perpus-digital', label: 'Perpus Digital', icon: Library },
             { id: 'eco-tiket', label: 'ECo-Tiket', icon: Leaf },
             { id: 'absensi', label: 'Absen Hari Ini', icon: Calendar },
             { id: 'cbt-ujian', label: 'CBT & Ujian', icon: FileCheck },
@@ -6981,10 +7108,12 @@ export default function App({ initialMode }: AppProps = {}) {
           ] :
           activeRole === 'tendik' ? [
             { id: 'ringkasan', label: 'Info Grafik & Ringkasan', icon: TrendingUp },
+            { id: 'perpus-digital', label: 'Perpus Digital & Pinjaman', icon: Library },
             { id: 'kjp', label: 'Siswa Penerima KJP', icon: CreditCard },
             { id: 'pemberkasan', label: 'Jadwal Pemberkasan', icon: FileCheck },
             { id: 'nomor-surat', label: 'Agenda Nomor Surat', icon: FileText },
             { id: 'inventaris', label: 'Inventarisir Barang', icon: Package },
+            { id: 'peminjaman-barang', label: 'Peminjaman Barang', icon: ClipboardList },
             { id: 'bos-bop', label: 'Laporan BOS & BOP', icon: DollarSign }
           ] : []
         }
