@@ -17,6 +17,7 @@ import {
   Library,
 } from 'lucide-react';
 import { getSchoolClassName } from '../../utils/classUtils';
+import { getHighResMediaUrl } from '../../utils/imageHelper';
 import {
   LIBRARY_BOOK_CATEGORIES,
   TARGET_GRADE_OPTIONS,
@@ -46,6 +47,7 @@ export default function StudentDigitalLibrary({
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedGrade, setSelectedGrade] = useState<string>('ALL');
   const [readerBook, setReaderBook] = useState<DigitalBook | null>(null);
+  const [failedCoverIds, setFailedCoverIds] = useState<Record<string, boolean>>({});
 
   const todayIso = getTodayIsoDate();
 
@@ -303,22 +305,26 @@ export default function StudentDigitalLibrary({
                 >
                   <div className="p-4 flex gap-3.5 flex-1">
                     {/* Book Cover Thumbnail or Typographic Spine */}
-                    <div className="w-20 h-28 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-indigo-800 via-blue-900 to-slate-900 border border-slate-200 dark:border-slate-700 flex flex-col justify-between p-2 text-white">
-                      {book.coverUrl ? (
+                    <div className="relative w-20 sm:w-24 aspect-[3/4] rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-indigo-800 via-blue-900 to-slate-900 border border-slate-200 dark:border-slate-700 text-white shadow-xs">
+                      {book.coverUrl && !failedCoverIds[book.id] ? (
                         <img
-                          src={book.coverUrl}
+                          src={getHighResMediaUrl(book.coverUrl, 600)}
                           alt={book.title}
-                          className="w-full h-full object-cover -m-2"
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedCoverIds((prev) => ({ ...prev, [book.id]: true }))
+                          }
+                          className="absolute inset-0 w-full h-full object-cover object-center block"
                         />
                       ) : (
-                        <>
+                        <div className="w-full h-full p-2.5 flex flex-col justify-between">
                           <span className="text-[9px] font-bold uppercase tracking-wider text-teal-200 line-clamp-2">
                             {book.category}
                           </span>
                           <span className="text-[11px] font-black leading-tight line-clamp-3">
                             {book.title}
                           </span>
-                        </>
+                        </div>
                       )}
                     </div>
 

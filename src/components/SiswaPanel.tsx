@@ -1323,61 +1323,86 @@ export default function SiswaPanel({
         {/* PROFIL TAB */}
         {activeTab === 'profil' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white rounded-xl p-6 border border-slate-100 shadow-sm space-y-4">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2 pb-2 border-b">
-                <User className="w-5 h-5 text-indigo-600" />
-                Data Diri Siswa
+            <div className="bg-white rounded-xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
+              <h3 className="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2 pb-2.5 border-b border-slate-100">
+                <User className="w-5 h-5 text-indigo-600 shrink-0" />
+                <span>Data Diri Siswa</span>
               </h3>
-              <div className="grid grid-cols-3 gap-2 text-sm">
-                <span className="text-slate-500 font-medium">Nama Lengkap</span>
-                <span className="text-slate-800 font-semibold col-span-2">: {student.name}</span>
+              <dl className="divide-y divide-slate-100 text-sm">
+                <div className="py-2.5 first:pt-0 flex flex-col sm:flex-row sm:items-start gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Nama Lengkap</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-semibold break-words">{student.name}</dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">NISN</span>
-                <span className="text-slate-880 font-mono col-span-2">: {student.nisn}</span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">NISN</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-mono tabular-nums break-all">{student.nisn}</dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Kelas</span>
-                <span className="text-slate-800 font-semibold col-span-2">: {resolvedClassName}</span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Kelas</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-semibold">{resolvedClassName}</dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Jenis Kelamin</span>
-                <span className="text-slate-800 col-span-2">: {(student.gender || 'Laki-laki').toLowerCase() === 'perempuan' ? 'P' : 'L'}</span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Jenis Kelamin</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800">
+                    {(student.gender || 'Laki-laki').toLowerCase() === 'perempuan' ? 'Perempuan (P)' : 'Laki-laki (L)'}
+                  </dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">No. Telepon</span>
-                <span className="text-slate-800 col-span-2 flex items-center gap-1">
-                  <Phone className="w-3.5 h-3.5 text-slate-400" />
-                  : {student.phone}
-                </span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">No. Telepon</dt>
+                  <dd className="flex-1 min-w-0 flex items-center gap-2 text-slate-800 font-medium tabular-nums">
+                    <Phone className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <span className="break-all">{student.phone || '-'}</span>
+                  </dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Alamat</span>
-                <span className="text-slate-800 col-span-2 flex items-start gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-slate-400 mt-0.5" />
-                  : {student.address}
-                </span>
-              </div>
+                <div className="py-2.5 last:pb-0 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Alamat</dt>
+                  <dd className="flex-1 min-w-0 flex items-start gap-2 text-slate-800">
+                    <MapPin className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed break-words">{student.address || '-'}</span>
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            <div className="bg-white rounded-xl p-6 border border-slate-100 shadow-sm space-y-4">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2 pb-2 border-b">
-                <Users className="w-5 h-5 text-indigo-600" />
-                Data Orang Tua / Wali & Guru
+            <div className="bg-white rounded-xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
+              <h3 className="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2 pb-2.5 border-b border-slate-100">
+                <Users className="w-5 h-5 text-indigo-600 shrink-0" />
+                <span>Data Orang Tua / Wali &amp; Guru</span>
               </h3>
-              <div className="grid grid-cols-3 gap-2 text-sm">
-                <span className="text-slate-500 font-medium">Orang Tua Wali</span>
-                <span className="text-slate-800 font-semibold col-span-2">: {student.parentName}</span>
+              <dl className="divide-y divide-slate-100 text-sm">
+                <div className="py-2.5 first:pt-0 flex flex-col sm:flex-row sm:items-start gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Orang Tua / Wali</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-semibold break-words">{student.parentName || '-'}</dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Kontak HP</span>
-                <span className="text-slate-800 col-span-2">: {student.parentPhone}</span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Kontak HP</dt>
+                  <dd className="flex-1 min-w-0 flex items-center gap-2 text-slate-800 font-medium tabular-nums">
+                    <Phone className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <span className="break-all">{student.parentPhone || '-'}</span>
+                  </dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Email</span>
-                <span className="text-slate-800 col-span-2 font-mono text-xs">: {student.parentEmail}</span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Email</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-mono text-xs break-all">{student.parentEmail || '-'}</dd>
+                </div>
 
-                <span className="text-slate-100 col-span-3 border-b my-2"></span>
+                <div className="py-2.5 flex flex-col sm:flex-row sm:items-start gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">Wali Kelas</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-semibold break-words">{waliKelas?.name || 'Tidak ada'}</dd>
+                </div>
 
-                <span className="text-slate-500 font-medium">Wali Kelas</span>
-                <span className="text-slate-800 font-semibold col-span-2">: {waliKelas?.name || 'Tidak ada'}</span>
-
-                <span className="text-slate-500 font-medium">NIP Wali</span>
-                <span className="text-slate-800 font-mono text-xs col-span-2">: {waliKelas?.nip || '-'}</span>
-              </div>
+                <div className="py-2.5 last:pb-0 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
+                  <dt className="sm:w-36 shrink-0 text-xs sm:text-sm text-slate-500 font-medium">NIP Wali</dt>
+                  <dd className="flex-1 min-w-0 text-slate-800 font-mono text-xs tabular-nums break-all">{waliKelas?.nip || '-'}</dd>
+                </div>
+              </dl>
             </div>
 
             {/* KARTU TANDA PELAJAR DIGITAL RESMI (SINKRON DENGAN AKUN SISWA) */}

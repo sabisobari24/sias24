@@ -504,54 +504,54 @@ export default function OrangTuaPanel({
                   Identitas Lengkap Siswa
                 </h3>
                 <div className="space-y-3 text-sm">
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Nama Lengkap</span>
-                    <span className="text-slate-800 font-semibold">{student.name}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Nama Lengkap</span>
+                    <span className="text-slate-800 font-semibold sm:text-right break-words">{student.name}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">NISN</span>
-                    <span className="text-slate-800 font-mono">{student.nisn}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">NISN</span>
+                    <span className="text-slate-800 font-mono tabular-nums sm:text-right">{student.nisn}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Kelas / Angkatan</span>
-                    <span className="text-slate-800 font-semibold">{resolvedClassName}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Kelas / Angkatan</span>
+                    <span className="text-slate-800 font-semibold sm:text-right">{resolvedClassName}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Jenis Kelamin</span>
-                    <span className="text-slate-800 font-semibold">{(student.gender || 'Laki-laki').toLowerCase() === 'perempuan' ? 'P' : 'L'}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Jenis Kelamin</span>
+                    <span className="text-slate-800 font-semibold sm:text-right">{(student.gender || 'Laki-laki').toLowerCase() === 'perempuan' ? 'P' : 'L'}</span>
                   </div>
-                  <div className="flex justify-between pb-1">
-                    <span className="text-slate-500">Alamat Tempat Tinggal</span>
-                    <span className="text-slate-800 text-right max-w-xs">{student.address}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 pb-1">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Alamat Tempat Tinggal</span>
+                    <span className="text-slate-800 sm:text-right sm:max-w-xs break-words leading-relaxed">{student.address || '-'}</span>
                   </div>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <h3 className="font-bold text-slate-800 text-base border-b pb-2 flex items-center gap-2">
-                  <User className="w-5 h-5 text-indigo-500" />
-                  Kontak Penting & Pihak Sekolah
+                  <User className="w-5 h-5 text-indigo-500 shrink-0" />
+                  <span>Kontak Penting &amp; Pihak Sekolah</span>
                 </h3>
                 <div className="space-y-3 text-sm">
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Wali Kelas</span>
-                    <span className="text-slate-800 font-semibold">{waliKelas?.name || '-'}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Wali Kelas</span>
+                    <span className="text-slate-800 font-semibold sm:text-right break-words">{waliKelas?.name || '-'}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">NIP Wali Kelas</span>
-                    <span className="text-slate-800 font-mono">{waliKelas?.nip || '-'}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">NIP Wali Kelas</span>
+                    <span className="text-slate-800 font-mono tabular-nums sm:text-right">{waliKelas?.nip || '-'}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Email Wali Kelas</span>
-                    <span className="text-slate-800 text-xs font-mono">{waliKelas?.email || '-'}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Email Wali Kelas</span>
+                    <span className="text-slate-800 text-xs font-mono sm:text-right break-all">{waliKelas?.email || '-'}</span>
                   </div>
-                  <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">Kontak Orang Tua (Anda)</span>
-                    <span className="text-slate-800">{student.parentPhone}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 border-b border-slate-100 pb-2">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Kontak Orang Tua (Anda)</span>
+                    <span className="text-slate-800 tabular-nums sm:text-right">{student.parentPhone || '-'}</span>
                   </div>
-                  <div className="flex justify-between pb-1">
-                    <span className="text-slate-500">Email Terdaftar</span>
-                    <span className="text-slate-800 text-xs font-mono">{student.parentEmail}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-3 pb-1">
+                    <span className="text-xs sm:text-sm text-slate-500 shrink-0">Email Terdaftar</span>
+                    <span className="text-slate-800 text-xs font-mono sm:text-right break-all">{student.parentEmail || '-'}</span>
                   </div>
                 </div>
               </div>

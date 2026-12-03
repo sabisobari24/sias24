@@ -416,8 +416,8 @@ export default function RegisterModal({
 
               {role === 'siswa' && (
                 <>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="col-span-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-1">
                       <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Kelas</label>
                       <select
                         value={classId}
@@ -434,7 +434,7 @@ export default function RegisterModal({
                       </select>
                     </div>
 
-                    <div className="col-span-2">
+                    <div className="sm:col-span-2">
                       <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Jenis Kelamin</label>
                       <div className="grid grid-cols-2 gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-100">
                         {['Laki-laki', 'Perempuan'].map((g) => (
@@ -458,7 +458,7 @@ export default function RegisterModal({
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">No. WhatsApp HP Siswa</label>
                     <div className="relative">
-                      <Phone className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                      <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                       <input
                         type="text"
                         maxLength={30}
@@ -488,11 +488,11 @@ export default function RegisterModal({
 
               {role === 'orang_tua' && (
                 <>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">No. WhatsApp / HP</label>
                       <div className="relative">
-                        <Phone className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                         <input
                           type="text"
                           maxLength={30}
@@ -508,7 +508,7 @@ export default function RegisterModal({
                     <div>
                       <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Email</label>
                       <div className="relative">
-                        <Mail className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                        <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                         <input
                           type="email"
                           maxLength={100}
